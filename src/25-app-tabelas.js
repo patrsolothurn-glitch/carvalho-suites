@@ -34,6 +34,9 @@ function tbSemRede(err) {
   return (typeof navigator !== 'undefined' && navigator.onLine === false) || /Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m);
 }
 function tbTextoErro(op, err, escrita) {
+  if (/bucket not found/i.test(String((err && (err.message || err.msg)) || ''))) {
+    return 'O armazenamento de imagens ainda não está preparado na base de dados (falta correr o sql/44_tabelas_imagens.sql no Supabase). As folhas e tabelas funcionam sem ele.';
+  }
   if (tbSemRede(err)) {
     return escrita
       ? 'Sem ligação: NÃO foi guardado (' + op + '). O rascunho ficou neste aparelho; tenta outra vez quando a rede voltar.'
@@ -108,6 +111,8 @@ function tbNormBlocos(arr) {
       out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'tabela', origem: b.origem || 'manual', titulo: b.titulo ? String(b.titulo) : '', cols: cols, rows: rows });
     } else if (b.tipo === 'texto') {
       out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'texto', origem: b.origem || 'manual', texto: b.texto != null ? String(b.texto) : '', tam: (b.tam === 'p' || b.tam === 'g') ? b.tam : 'm', neg: !!b.neg });
+    } else if (b.tipo === 'imagem') {
+      out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'imagem', origem: b.origem || 'manual', path: b.path ? String(b.path) : '', w: tbInt(b.w), h: tbInt(b.h), larg: tbLargImg(b.larg), centrar: b.centrar !== false });
     } else {
       out.push(Object.assign({}, b, { id: b.id ? String(b.id) : tbNovoId(), origem: b.origem || 'manual' }));
     }
@@ -289,6 +294,131 @@ function tbMarcarImpresso(db, ids) {
   return tbExec('marcar como impresso', db.from(TB_DOCS).update({ estado_impressao: 'impresso', impresso_em: new Date().toISOString() }).in('id', ids).select('*'));
 }
 
+// ── imagens (Passo 2): comprimem-se ao entrar (JPEG, lado maior limitado) e vão para o bucket PRIVADO tabelas-imagens;
+// na tabela só fica o CAMINHO. Leitura por URL assinado. Nunca base64 na base de dados (nem a base o aceita).
+// Caminho: <id do utilizador>/<id da folha>/<id da imagem>.jpg (a 1.ª pasta é o dono, como em voz e saude-docs). ──
+var TB_BUCKET = 'tabelas-imagens';
+var TB_IMG_LADO = 1600;                       // lado maior máximo, em pixéis (A4 a ~200 dpi)
+var TB_IMG_MAX_BYTES = 2900000;               // o bucket recusa ficheiros > 3 MB
+var TB_IMG_ENTRADA_MAX = 30 * 1024 * 1024;
+var TB_URL_SEGUNDOS = 3600;
+function tbInt(n) { var v = parseInt(n, 10); return isNaN(v) ? 0 : v; }
+function tbLargImg(l) { var v = parseInt(l, 10); return isNaN(v) ? 100 : Math.max(10, Math.min(100, v)); }
+function tbCaminhosImagens(blocos) { var o = []; (blocos || []).forEach(function (b) { if (b && b.tipo === 'imagem' && b.path) o.push(b.path); }); return o; }
+function tbSemImagens(blocos) { return (blocos || []).filter(function (b) { return !(b && b.tipo === 'imagem'); }); }
+function tbDiff(a, b) { var m = {}; b.forEach(function (x) { m[x] = true; }); return a.filter(function (x) { return !m[x]; }); }
+function tbIdsOk(uid, docId) { var ok = /^[0-9a-fA-F-]{8,40}$/; return ok.test(String(uid || '')) && ok.test(String(docId || '')); }
+function tbCaminhoImg(uid, docId) { return uid + '/' + docId + '/' + tbNovoId() + '.jpg'; }
+function tbNovoBlocoImagem(path, w, h) { return { id: tbNovoId(), tipo: 'imagem', origem: 'manual', path: path, w: w, h: h, larg: 100, centrar: true }; }
+function tbArmazem(db) { return db.storage.from(TB_BUCKET); }
+function tbEnviarImg(db, caminho, blob) { return tbExec('enviar a imagem', tbArmazem(db).upload(caminho, blob, { contentType: 'image/jpeg', upsert: false })); }
+function tbRemoverImgs(db, caminhos) { return caminhos.length ? tbExec('remover imagens', tbArmazem(db).remove(caminhos)) : Promise.resolve({ data: [] }); }
+function tbCopiarImg(db, de, para) { return tbExec('copiar a imagem', tbArmazem(db).copy(de, para)); }
+function tbBaixarImg(db, caminho) { return tbExec('abrir a imagem', tbArmazem(db).download(caminho)); }
+function tbAssinar(db, caminhos) {
+  return tbExec('abrir as imagens', tbArmazem(db).createSignedUrls(caminhos, TB_URL_SEGUNDOS)).then(function (r) {
+    if (r.erro) return r;
+    var mapa = {};
+    (r.data || []).forEach(function (x) { if (x && x.path && x.signedUrl && !x.error) mapa[x.path] = x.signedUrl; });
+    return { data: mapa };
+  });
+}
+// Copia as imagens de uma folha para a pasta de outra folha (duplicar / repetir): nenhuma imagem é partilhada entre folhas,
+// por isso apagar uma folha nunca estraga outra. Se uma cópia falhar, apaga as já copiadas.
+function tbCopiarImagensDoc(db, uid, docId, blocos) {
+  var lista = tbClonaBlocos(blocos, false), copiados = [], seq = Promise.resolve({ ok: true });
+  if (!tbCaminhosImagens(lista).length) return Promise.resolve({ blocos: lista, copiados: copiados });
+  if (!tbIdsOk(uid, docId)) return Promise.resolve({ erro: { message: 'Não consegui identificar a sessão para copiar as imagens.' } });
+  lista.forEach(function (b, i) {
+    if (b.tipo !== 'imagem' || !b.path) return;
+    seq = seq.then(function (r) {
+      if (r.erro) return r;
+      var para = tbCaminhoImg(uid, docId);
+      return tbCopiarImg(db, b.path, para).then(function (c) {
+        if (c.erro) return c;
+        copiados.push(para); lista[i] = Object.assign({}, b, { path: para }); return { ok: true };
+      });
+    });
+  });
+  return seq.then(function (r) {
+    if (r.erro) return tbRemoverImgs(db, copiados).then(function () { return r; });
+    return { blocos: lista, copiados: copiados };
+  });
+}
+
+// ── tratamento de imagem em canvas ──
+function tbCarregarImg(blob) {
+  return new Promise(function (resolve, reject) {
+    var url = URL.createObjectURL(blob), im = new Image();
+    im.onload = function () { resolve({ src: im, w: im.naturalWidth, h: im.naturalHeight, url: url }); };
+    im.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Não consegui ler a imagem (formato não suportado?).')); };
+    im.src = url;
+  });
+}
+function tbCarregarBitmap(blob) {
+  if (typeof createImageBitmap !== 'function') return tbCarregarImg(blob);
+  return createImageBitmap(blob, { imageOrientation: 'from-image' }).then(function (bm) { return { src: bm, w: bm.width, h: bm.height }; }, function (e) { tbLog('createImageBitmap (uso o método alternativo)', e); return tbCarregarImg(blob); });
+}
+function tbLibertarImg(im) { try { if (im.url) URL.revokeObjectURL(im.url); if (im.src && typeof im.src.close === 'function') im.src.close(); } catch (e) { tbLog('libertar imagem', e); } }
+// brilho e contraste de -100 a 100; pb = preto e branco. Opera sobre o array RGBA de um ImageData.
+function tbAplicaFiltros(d, f) {
+  var b = (f.brilho || 0) * 2.55, c = (f.contraste || 0) * 2.55, fator = (259 * (c + 255)) / (255 * (259 - c));
+  for (var i = 0; i < d.length; i += 4) {
+    var r = d[i], g = d[i + 1], bl = d[i + 2];
+    if (f.pb) { r = g = bl = 0.299 * r + 0.587 * g + 0.114 * bl; }
+    d[i] = fator * (r + b - 128) + 128; d[i + 1] = fator * (g + b - 128) + 128; d[i + 2] = fator * (bl + b - 128) + 128;
+  }
+}
+// Roda, corta (percentagens de cada lado, na imagem já rodada), reduz ao lado maior pedido e aplica os filtros.
+function tbRenderEdicao(src, sw, sh, o, maxLado) {
+  var rot = ((o.rot % 360) + 360) % 360, lado = (rot === 90 || rot === 270);
+  var rw = lado ? sh : sw, rh = lado ? sw : sh;
+  var r = document.createElement('canvas'); r.width = rw; r.height = rh;
+  var rx = r.getContext('2d'); rx.fillStyle = '#fff'; rx.fillRect(0, 0, rw, rh);
+  rx.translate(rw / 2, rh / 2); rx.rotate(rot * Math.PI / 180); rx.drawImage(src, -sw / 2, -sh / 2);
+  var cx = Math.round(rw * o.corte.e / 100), cy = Math.round(rh * o.corte.t / 100);
+  var cw = Math.max(1, Math.round(rw * (1 - (o.corte.e + o.corte.d) / 100))), ch = Math.max(1, Math.round(rh * (1 - (o.corte.t + o.corte.b) / 100)));
+  var s = Math.min(1, maxLado / Math.max(cw, ch)), ow = Math.max(1, Math.round(cw * s)), oh = Math.max(1, Math.round(ch * s));
+  var out = document.createElement('canvas'); out.width = ow; out.height = oh;
+  var ox = out.getContext('2d'); ox.fillStyle = '#fff'; ox.fillRect(0, 0, ow, oh); ox.drawImage(r, cx, cy, cw, ch, 0, 0, ow, oh);
+  if (o.brilho || o.contraste || o.pb) { var id = ox.getImageData(0, 0, ow, oh); tbAplicaFiltros(id.data, o); ox.putImageData(id, 0, 0); }
+  return out;
+}
+// JPEG que caiba no limite do bucket: baixa a qualidade e, se for preciso, a resolução.
+function tbCanvasParaJpeg(canvas) {
+  var etapa = function (c, qi) {
+    return new Promise(function (resolve, reject) {
+      c.toBlob(function (b) { if (!b) reject(new Error('Não consegui comprimir a imagem.')); else resolve(b); }, 'image/jpeg', [0.82, 0.7, 0.55][qi]);
+    }).then(function (b) {
+      if (b.size <= TB_IMG_MAX_BYTES) return { blob: b, w: c.width, h: c.height };
+      if (qi < 2) return etapa(c, qi + 1);
+      if (c.width < 200) throw new Error('A imagem continua demasiado grande.');
+      var c2 = document.createElement('canvas'); c2.width = Math.round(c.width * 0.75); c2.height = Math.round(c.height * 0.75);
+      var x = c2.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c2.width, c2.height); x.drawImage(c, 0, 0, c2.width, c2.height);
+      return etapa(c2, 0);
+    });
+  };
+  return etapa(canvas, 0);
+}
+// Comprime ao entrar: JPEG, lado maior limitado, orientação EXIF respeitada. Devolve {blob, w, h}.
+function tbComprimir(blob) {
+  if (!blob || !/^image\//.test(blob.type || '')) return Promise.reject(new Error('O ficheiro não é uma imagem.'));
+  if (blob.size > TB_IMG_ENTRADA_MAX) return Promise.reject(new Error('A imagem é demasiado grande (máximo 30 MB).'));
+  return tbCarregarBitmap(blob).then(function (im) {
+    var s = Math.min(1, TB_IMG_LADO / Math.max(im.w, im.h)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(im.w * s)); c.height = Math.max(1, Math.round(im.h * s));
+    var x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(im.src, 0, 0, c.width, c.height);
+    tbLibertarImg(im);
+    return tbCanvasParaJpeg(c);
+  });
+}
+function tbImagensDoClipboard(dt) {
+  var out = [];
+  if (!dt || !dt.items) return out;
+  for (var i = 0; i < dt.items.length; i++) { var it = dt.items[i]; if (it.kind === 'file' && /^image\//.test(it.type)) { var f = it.getAsFile(); if (f) out.push(f); } }
+  return out;
+}
+
 // ── interface: peças base ──────────────────────────────────────────────────
 function tbEscuro() { return T.bg === T_DARK.bg; }
 function tbBorda() { return '2px solid ' + (tbEscuro() ? '#5B5B70' : '#4A3F2E'); }
@@ -375,8 +505,9 @@ function TbDialogo(p) {
 }
 
 // ── a folha A4 (o que se vê, o que se imprime e a miniatura são o mesmo componente) ──
+var TbUrlsCtx = React.createContext({});      // caminho da imagem → URL assinado (preenchido pela app)
 function TbBlocoFolha(p) {
-  var b = p.bloco;
+  var b = p.bloco, urls = React.useContext(TbUrlsCtx);
   if (b.tipo === 'tabela') {
     var soma = 0; b.cols.forEach(function (c) { soma += tbLarg(c.w); });
     var cel = { border: '1px solid #000', padding: '4px 6px', fontSize: 13, lineHeight: 1.3, textAlign: 'left', verticalAlign: 'top', wordBreak: 'break-word', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' };
@@ -389,6 +520,14 @@ function TbBlocoFolha(p) {
   }
   if (b.tipo === 'texto') {
     return tbH('div', { style: { marginBottom: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: b.tam === 'g' ? 20 : (b.tam === 'p' ? 11 : 14), fontWeight: b.neg ? 800 : 400, lineHeight: 1.35 } }, b.texto);
+  }
+  if (b.tipo === 'imagem') {
+    var url = urls[b.path];
+    var estilo = { display: 'block', width: tbLargImg(b.larg) + '%', aspectRatio: (b.w && b.h) ? b.w + ' / ' + b.h : '4 / 3', margin: b.centrar ? '0 auto' : 0, background: '#EEE' };
+    return tbH('div', { style: { marginBottom: 14 } },
+      (p.semImagens || !url)
+        ? tbH('div', Object.assign({ style: Object.assign({}, estilo, { border: '1px solid #BBB', color: '#777', fontSize: 12, display: 'flex', alignItems: 'center', justifyContent: 'center' }) }, p.semImagens ? {} : { 'data-img-pendente': '1' }), p.semImagens ? '🖼' : 'A carregar imagem…')
+        : tbH('img', { src: url, alt: '', style: estilo }));
   }
   return tbH('div', { style: { marginBottom: 14, padding: 8, border: '1px dashed #888', color: '#555', fontSize: 12 } }, '[bloco «' + b.tipo + '» ainda não suportado nesta versão]');
 }
@@ -413,7 +552,7 @@ function TbFolha(p) {
         tbH('div', { style: { fontSize: 13, marginTop: 4, fontWeight: 700 } },
           w ? tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + ' · KW ' + w.semana + '/' + w.ano : '',
           d.etiqueta ? '  ·  ' + d.etiqueta : '')),
-      d.blocos.map(function (b) { return tbH(TbBlocoFolha, { key: b.id, bloco: b }); })),
+      d.blocos.map(function (b) { return tbH(TbBlocoFolha, { key: b.id, bloco: b, semImagens: p.semImagens }); })),
     esc < 0.999 && !p.semAviso ? tbH('div', { className: 'tb-no-print', style: { position: 'absolute', right: 8, bottom: 8, background: '#B45309', color: '#fff', padding: '4px 8px', fontSize: 12, fontWeight: 800 } }, 'Reduzido a ' + Math.round(esc * 100) + '% para caber numa página') : null);
 }
 // Folha reduzida (pré-visualização / miniatura): cabe numa caixa largura×altura (altura opcional).
@@ -424,7 +563,7 @@ function TbFolhaMini(p) {
   return tbH('div', { style: { width: p.largura, height: caixaH, display: 'flex', alignItems: 'center', justifyContent: 'center', background: T.surface2, border: tbBorda(), flexShrink: 0, overflow: 'hidden' } },
     tbH('div', { style: { width: pg.w * s, height: pg.h * s, position: 'relative', overflow: 'hidden', flexShrink: 0, background: '#fff' } },
       tbH('div', { style: { position: 'absolute', left: 0, top: 0, width: pg.w, height: pg.h, transform: 'scale(' + s + ')', transformOrigin: '0 0' } },
-        tbH(TbFolha, { dados: p.dados, semAviso: p.semAviso }))));
+        tbH(TbFolha, { dados: p.dados, semAviso: p.semAviso, semImagens: p.semImagens }))));
 }
 
 // ── editores de bloco ──────────────────────────────────────────────────────
@@ -491,13 +630,94 @@ function TbEditorBlocos(p) {
     blocos.map(function (b, i) {
       var comum = { key: b.id, bloco: b, primeiro: i === 0, ultimo: i === blocos.length - 1,
         onMover: function (d) { p.onChange(tbMover(blocos, i, d)); }, onRemover: function () { p.onRemover(i); },
-        onChange: function (nb) { p.onChange(tbSubst(blocos, i, nb)); } };
-      return b.tipo === 'tabela' ? tbH(TbEditorTabela, comum) : b.tipo === 'texto' ? tbH(TbEditorTexto, comum) : tbH(TbEditorOutro, comum);
+        onChange: function (nb) { p.onChange(tbSubst(blocos, i, nb)); }, aoEditarImagem: p.aoEditarImagem };
+      return b.tipo === 'tabela' ? tbH(TbEditorTabela, comum) : b.tipo === 'texto' ? tbH(TbEditorTexto, comum) : b.tipo === 'imagem' ? tbH(TbEditorImagem, comum) : tbH(TbEditorOutro, comum);
     }),
     tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
       tbH(TbBtn, { onClick: function () { p.onChange(blocos.concat([tbNovoBlocoTabela()])); } }, '+ Tabela'),
       tbH(TbBtn, { onClick: function () { p.onChange(blocos.concat([tbNovoBlocoTexto()])); } }, '+ Texto'),
       p.extras));
+}
+
+function TbEditorImagem(p) {
+  var b = p.bloco, on = p.onChange, url = React.useContext(TbUrlsCtx)[b.path];
+  return tbH(TbCaixaBloco, { titulo: '🖼 Imagem', primeiro: p.primeiro, ultimo: p.ultimo, onMover: p.onMover, onRemover: p.onRemover },
+    tbH('div', { style: { textAlign: 'center', marginBottom: 10, background: T.surface2, borderRadius: 10, padding: 6, minHeight: 60 } },
+      url ? tbH('img', { src: url, alt: 'Imagem da folha', style: { maxWidth: '100%', maxHeight: 240, objectFit: 'contain', background: '#fff' } })
+        : tbH('div', { style: { color: T.muted, fontWeight: 700, padding: 18 } }, 'A carregar imagem…')),
+    tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
+      tbH(TbBtn, { onClick: function () { p.aoEditarImagem(b); } }, '🎨 Editar imagem'),
+      tbH(TbBtn, { onClick: function () { on(Object.assign({}, b, { larg: 100 })); } }, '↔ Ajustar à largura do A4'),
+      tbH('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 800, fontSize: 15, minHeight: 46 } },
+        tbH('input', { type: 'checkbox', checked: !!b.centrar, onChange: function (e) { on(Object.assign({}, b, { centrar: e.target.checked })); }, style: { width: 22, height: 22 } }), 'Centrar')),
+    tbH(TbRotulo, { texto: 'Largura na folha: ' + b.larg + '%' }),
+    tbH('input', { type: 'range', min: 10, max: 100, step: 5, value: b.larg, 'aria-label': 'Largura da imagem na folha', onChange: function (e) { on(Object.assign({}, b, { larg: parseInt(e.target.value, 10) })); }, style: { width: '100%' } }));
+}
+function TbBotoesImagem(p) {
+  var galeria = React.useRef(null), camara = React.useRef(null);
+  var lido = function (e) { var fs = Array.prototype.slice.call(e.target.files || []); e.target.value = ''; if (fs.length) p.onFicheiros(fs); };
+  return tbH('div', { style: { display: 'contents' } },
+    tbH(TbBtn, { onClick: function () { galeria.current.click(); } }, '🖼 Imagem (galeria)'),
+    tbH(TbBtn, { onClick: function () { camara.current.click(); } }, '📷 Câmara'),
+    tbH(TbBtn, { onClick: p.onColar }, '📋 Colar'),
+    tbH('input', { ref: galeria, type: 'file', accept: 'image/*', multiple: true, onChange: lido, 'aria-label': 'Escolher imagens da galeria', style: { display: 'none' } }),
+    tbH('input', { ref: camara, type: 'file', accept: 'image/*', capture: 'environment', onChange: lido, 'aria-label': 'Tirar fotografia', style: { display: 'none' } }));
+}
+function TbSlider(p) {
+  return tbH('div', { style: { marginBottom: 8 } },
+    tbH(TbRotulo, { texto: p.rot + ': ' + p.valor + (p.unid || '') }),
+    tbH('input', { type: 'range', min: p.min, max: p.max, step: 1, value: p.valor, 'aria-label': p.rot, onChange: function (e) { p.onMudar(parseInt(e.target.value, 10)); }, style: { width: '100%' } }));
+}
+// Editor de imagem em ecrã inteiro: parte SEMPRE da imagem guardada (já tratada) e guarda a versão nova, não o original.
+function TbEditorImagemModal(p) {
+  var _s = React.useState(null); var fonte = _s[0], setFonte = _s[1];
+  var _o = React.useState({ rot: 0, corte: { e: 0, d: 0, t: 0, b: 0 }, brilho: 0, contraste: 0, pb: false }); var o = _o[0], setO = _o[1];
+  var _er = React.useState(''); var erro = _er[0], setErro = _er[1];
+  var _oc = React.useState(false); var ocupado = _oc[0], setOcupado = _oc[1];
+  var tela = React.useRef(null);
+  React.useEffect(function () {
+    var vivo = true;
+    tbCarregarBitmap(p.blob).then(function (im) { if (vivo) setFonte(im); }, function (e) { tbLog('abrir a imagem para editar', e); if (vivo) setErro('Não consegui abrir a imagem: ' + tbMsgErro(e)); });
+    return function () { vivo = false; };
+  }, []);
+  var oStr = JSON.stringify(o);
+  React.useEffect(function () {
+    if (!fonte || !tela.current) return;
+    var c = tbRenderEdicao(fonte.src, fonte.w, fonte.h, o, 640), t = tela.current;
+    t.width = c.width; t.height = c.height; t.getContext('2d').drawImage(c, 0, 0);
+  }, [fonte, oStr]);
+  var corte = function (k, v) { setO(function (x) { var c = Object.assign({}, x.corte); c[k] = v; return Object.assign({}, x, { corte: c }); }); };
+  var campo = function (k, v) { setO(function (x) { var n = Object.assign({}, x); n[k] = v; return n; }); };
+  var guardar = function () {
+    if (!fonte) return;
+    setOcupado(true); setErro('');
+    var c = tbRenderEdicao(fonte.src, fonte.w, fonte.h, o, TB_IMG_LADO);
+    tbCanvasParaJpeg(c).then(function (r) {
+      return Promise.resolve(p.onGuardar(r.blob, r.w, r.h)).then(function (ok) { if (!ok) setOcupado(false); });
+    }).then(null, function (e) { tbLog('gerar a imagem tratada', e); setOcupado(false); setErro('Não consegui gerar a imagem: ' + tbMsgErro(e)); });
+  };
+  return tbH('div', { className: 'tb-no-print', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Editar imagem', style: { position: 'fixed', inset: 0, zIndex: 1600, background: T.bg, overflowY: 'auto', padding: 12 } },
+    tbH('div', { style: { maxWidth: 720, margin: '0 auto' } },
+      tbH('div', { style: { fontSize: 20, fontWeight: 900, marginBottom: 8 } }, '🎨 Editar imagem'),
+      erro ? tbH('div', { role: 'alert', style: { background: T.red, color: '#fff', borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 8 } }, erro) : null,
+      tbH('div', { style: { textAlign: 'center', background: T.surface2, borderRadius: 10, padding: 6, marginBottom: 10, minHeight: 80 } },
+        fonte ? tbH('canvas', { ref: tela, 'aria-label': 'Pré-visualização da imagem', style: { maxWidth: '100%', maxHeight: '45vh', background: '#fff' } }) : tbH('div', { style: { padding: 24, fontWeight: 800 } }, erro ? '' : 'A abrir a imagem…')),
+      tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
+        tbH(TbBtn, { onClick: function () { campo('rot', (o.rot + 270) % 360); } }, '⟲ Rodar à esquerda'),
+        tbH(TbBtn, { onClick: function () { campo('rot', (o.rot + 90) % 360); } }, '⟳ Rodar à direita'),
+        tbH('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 800, fontSize: 15, minHeight: 46 } },
+          tbH('input', { type: 'checkbox', checked: o.pb, onChange: function (e) { campo('pb', e.target.checked); }, style: { width: 22, height: 22 } }), 'Preto e branco'),
+        tbH(TbBtn, { onClick: function () { setO({ rot: 0, corte: { e: 0, d: 0, t: 0, b: 0 }, brilho: 0, contraste: 0, pb: false }); } }, 'Repor')),
+      tbH(TbSlider, { rot: 'Brilho', min: -100, max: 100, valor: o.brilho, onMudar: function (v) { campo('brilho', v); } }),
+      tbH(TbSlider, { rot: 'Contraste', min: -100, max: 100, valor: o.contraste, onMudar: function (v) { campo('contraste', v); } }),
+      tbH('div', { style: { fontWeight: 900, margin: '10px 0 4px' } }, '✂ Cortar'),
+      tbH(TbSlider, { rot: 'Cortar à esquerda', min: 0, max: 45, valor: o.corte.e, unid: '%', onMudar: function (v) { corte('e', v); } }),
+      tbH(TbSlider, { rot: 'Cortar à direita', min: 0, max: 45, valor: o.corte.d, unid: '%', onMudar: function (v) { corte('d', v); } }),
+      tbH(TbSlider, { rot: 'Cortar em cima', min: 0, max: 45, valor: o.corte.t, unid: '%', onMudar: function (v) { corte('t', v); } }),
+      tbH(TbSlider, { rot: 'Cortar em baixo', min: 0, max: 45, valor: o.corte.b, unid: '%', onMudar: function (v) { corte('b', v); } }),
+      tbH('div', { style: { display: 'flex', gap: 8, marginTop: 12 } },
+        tbH(TbBtn, { onClick: p.onCancelar, disabled: ocupado, style: { flex: 1 } }, 'Cancelar'),
+        tbH(TbBtn, { tipo: 'primario', onClick: guardar, disabled: !fonte || ocupado, style: { flex: 2 } }, ocupado ? 'A guardar…' : '💾 Guardar imagem'))));
 }
 
 function tbUsaLargura() {
@@ -547,7 +767,8 @@ function TbEditor(p) {
     modo === 'd' && estado === 'alterada' ? tbH('div', { style: { background: T.red, color: '#fff', borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Alterada depois de impressa — volta a contar como por imprimir.') : null,
     p.recuperado ? tbH('div', { style: { background: TB_ACENTO, color: TB_ACENTO_TXT, borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Rascunho recuperado deste aparelho. Ainda não está guardado na base.') : null,
     meta, acoes,
-    tbH(TbEditorBlocos, { blocos: d.blocos, onChange: function (b) { p.onDados({ blocos: b }); }, onRemover: p.onRemoverBloco }));
+    tbH(TbEditorBlocos, { blocos: d.blocos, onChange: function (b) { p.onDados({ blocos: b }); }, onRemover: p.onRemoverBloco, aoEditarImagem: p.onEditarImagem,
+      extras: modo === 'd' ? tbH(TbBotoesImagem, { onFicheiros: p.onFicheirosImagem, onColar: p.onColarImagem }) : null }));
   var previa = tbH('div', { style: { flexShrink: 0, width: larguraPrev, position: estreito ? 'static' : 'sticky', top: 70, alignSelf: 'flex-start' } },
     tbH('div', { style: { fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', marginBottom: 6 } }, 'Pré-visualização A4 ' + (d.orientacao === 'horizontal' ? 'horizontal' : 'vertical')),
     tbH(TbFolhaMini, { dados: dadosPrev, largura: larguraPrev }));
@@ -576,7 +797,7 @@ function TbCartao(p) {
   return tbH('div', { 'data-doc': d.id, style: { display: 'flex', gap: 10, background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
     tbH('label', { style: { display: 'flex', alignItems: 'flex-start', paddingTop: 2 }, title: 'Marcar para a fila de impressão' },
       tbH('input', { type: 'checkbox', checked: !!p.marcada, onChange: function (e) { p.onMarcar(d.id, e.target.checked); }, 'aria-label': 'Marcar «' + (d.titulo || 'Sem título') + '» para imprimir', style: { width: 26, height: 26 } })),
-    tbH('div', { onClick: function () { a.abrir(d); }, style: { cursor: 'pointer' } }, tbH(TbFolhaMini, { dados: tbDadosFolha(d), largura: 76, altura: 106, semAviso: true })),
+    tbH('div', { onClick: function () { a.abrir(d); }, style: { cursor: 'pointer' } }, tbH(TbFolhaMini, { dados: tbDadosFolha(d), largura: 76, altura: 106, semAviso: true, semImagens: true })),
     tbH('div', { style: { flex: 1, minWidth: 0 } },
       tbH('div', { onClick: function () { a.abrir(d); }, style: { fontSize: 17, fontWeight: 900, cursor: 'pointer', wordBreak: 'break-word' } }, d.titulo || 'Sem título'),
       tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, margin: '2px 0 6px' } }, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana + '/' + w.ano : '')),
@@ -690,7 +911,7 @@ function TbModelos(p) {
       !p.modelos.length ? tbH('div', { style: { color: T.muted, fontWeight: 700 } }, 'Ainda não há modelos. Cria um aqui, ou numa folha com «Guardar como modelo».') : null,
       p.modelos.map(function (m) {
         return tbH('div', { key: m.id, style: { display: 'flex', gap: 10, background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
-          tbH(TbFolhaMini, { dados: { titulo: m.nome, data_doc: '', orientacao: m.orientacao, etiqueta: '', blocos: tbNormBlocos(m.blocos) }, largura: 76, altura: 106, semAviso: true }),
+          tbH(TbFolhaMini, { dados: { titulo: m.nome, data_doc: '', orientacao: m.orientacao, etiqueta: '', blocos: tbNormBlocos(m.blocos) }, largura: 76, altura: 106, semAviso: true, semImagens: true }),
           tbH('div', { style: { flex: 1, minWidth: 0 } },
             tbH('div', { style: { fontSize: 17, fontWeight: 900, wordBreak: 'break-word' } }, m.nome),
             tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, marginBottom: 8 } }, m.orientacao === 'horizontal' ? 'A4 horizontal' : 'A4 vertical'),
@@ -735,6 +956,24 @@ function TbImpressao(p) {
     if (g && g.docs.length === 1) document.title = 'Tabelas_' + (g.docs[0].data_doc || '') + '_' + String(g.docs[0].titulo || 'folha').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40);
     return function () { document.title = original; };
   }, [gi]);
+  var temImagens = !!g && g.docs.some(function (d) { return tbCaminhosImagens(tbNormBlocos(d.blocos)).length > 0; });
+  var raiz = React.useRef(null);
+  var _io = React.useState(function () { return !p.docs.some(function (d) { return tbCaminhosImagens(tbNormBlocos(d.blocos)).length > 0; }); }); var imgsOk = _io[0], setImgsOk = _io[1];
+  var _ie = React.useState(false); var imgsErro = _ie[0], setImgsErro = _ie[1];
+  // Só se pode imprimir quando todas as imagens já carregaram (senão saíam folhas em branco).
+  React.useEffect(function () {
+    if (!temImagens) { setImgsOk(true); return; }
+    setImgsOk(false); setImgsErro(false);
+    var t0 = Date.now();
+    var iv = setInterval(function () {
+      var el = raiz.current; if (!el) return;
+      var pendentes = el.querySelectorAll('[data-img-pendente]').length;
+      var pronto = !pendentes && Array.prototype.every.call(el.querySelectorAll('img'), function (i) { return i.complete && i.naturalWidth > 0; });
+      if (pronto) { setImgsOk(true); clearInterval(iv); }
+      else if (Date.now() - t0 > 30000) { setImgsErro(true); clearInterval(iv); }
+    }, 200);
+    return function () { clearInterval(iv); };
+  }, [gi, temImagens]);
   var imprimir = function () { iniciou.current = true; window.print(); };
   if (!grupos.length) return tbH('div', null, tbH(TbBarraTopo, { titulo: 'Imprimir', onVoltar: p.onFechar }), tbH('div', { style: { padding: 16, fontWeight: 800 } }, 'Não há folhas para imprimir.'));
   if (!g) {
@@ -751,12 +990,13 @@ function TbImpressao(p) {
         })));
   }
   var todasImpressas = g.docs.every(function (d) { return tbEstado(d) === 'impresso'; });
-  return tbH('div', { className: 'tb-impr', style: { background: '#94a3b8', minHeight: '100vh' } },
+  return tbH('div', { ref: raiz, className: 'tb-impr', style: { background: '#94a3b8', minHeight: '100vh' } },
     tbH('style', null, '@media print{@page{size:A4 ' + (g.or === 'horizontal' ? 'landscape' : 'portrait') + ';margin:0}html,body{margin:0 !important;padding:0 !important;background:#fff !important}.tb-no-print{display:none !important}.tb-impr{background:#fff !important;min-height:0 !important}.tb-folhas{zoom:1 !important;padding:0 !important}.tb-pag{margin:0 !important;box-shadow:none !important;page-break-after:always;break-after:page}.tb-pag:last-child{page-break-after:auto;break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}'),
     tbH('div', { className: 'tb-no-print', style: { position: 'sticky', top: 0, zIndex: 50, background: '#1e293b', color: '#fff', padding: '10px 12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
       tbH(TbBtn, { rot: 'Voltar', onClick: function () { if (grupos.length > 1) setGi(-1); else p.onFechar(); } }, '←'),
       tbH('div', { style: { fontWeight: 900, flex: 1, minWidth: 120 } }, 'Imprimir · ' + g.docs.length + (g.docs.length === 1 ? ' folha' : ' folhas') + ' · ' + g.or),
-      tbH(TbBtn, { tipo: 'primario', onClick: imprimir }, '🖨 Imprimir'),
+      imgsErro ? tbH('span', { role: 'alert', style: { color: '#fecaca', fontWeight: 800 } }, 'Não consegui carregar todas as imagens') : (!imgsOk ? tbH('span', { style: { fontWeight: 800 } }, 'A carregar imagens…') : null),
+      tbH(TbBtn, { tipo: 'primario', disabled: !imgsOk, onClick: imprimir }, '🖨 Imprimir'),
       tbH(TbBtn, { disabled: todasImpressas, onClick: function () { setPerg(true); } }, todasImpressas ? '✓ Marcadas' : '✓ Marcar como impresso')),
     tbH('div', { className: 'tb-folhas', style: { zoom: zoom, padding: 8, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 } },
       g.docs.map(function (d) { return tbH('div', { key: d.id, className: 'tb-pag', style: { width: pg.w, height: pg.h, boxShadow: '0 4px 16px rgba(0,0,0,.4)', flexShrink: 0, overflow: 'hidden' } }, tbH(TbFolha, { dados: tbDadosFolha(d), semAviso: false })); })),
@@ -788,6 +1028,10 @@ function TabelasApp(props) {
   var cargaRef = React.useRef(carga); cargaRef.current = carga;
   var ocupadoRef = React.useRef(''); ocupadoRef.current = ocupado;
   var avisouRasc = React.useRef(false);
+  var uid = (profile && profile.id) || '';
+  var _u = React.useState({}); var urlsMap = _u[0], setUrlsMap = _u[1];
+  var urlsRef = React.useRef(urlsMap); urlsRef.current = urlsMap;
+  var _ie = React.useState(null); var imgEd = _ie[0], setImgEd = _ie[1];
 
   var mostrar = function (tipo, texto) { setAviso({ tipo: tipo, texto: texto }); };
 
@@ -830,6 +1074,35 @@ function TabelasApp(props) {
     return function () { window.removeEventListener('beforeunload', f); };
   }, [editorSujo]);
 
+  // URLs assinados só das imagens que se estão a ver (editor ou impressão); as miniaturas nunca descarregam imagens.
+  var ctxUrls = {}; Object.keys(urlsMap).forEach(function (k) { ctxUrls[k] = urlsMap[k].url; });
+  var caminhosPrecisos = [];
+  if (ecra === 'editor' && editor && editor.modo === 'd') caminhosPrecisos = tbCaminhosImagens(editor.dados.blocos);
+  else if (ecra === 'impressao') imprIds.forEach(function (id) { docs.forEach(function (x) { if (x.id === id) caminhosPrecisos = caminhosPrecisos.concat(tbCaminhosImagens(tbNormBlocos(x.blocos))); }); });
+  var chavePrecisos = caminhosPrecisos.join('|');
+  React.useEffect(function () {
+    if (!db || !caminhosPrecisos.length) return;
+    var agora = Date.now();
+    var falta = caminhosPrecisos.filter(function (c) { var u = urlsRef.current[c]; return !u || u.ate < agora + 300000; });
+    if (!falta.length) return;
+    var vivo = true;
+    tbAssinar(db, falta).then(function (r) {
+      if (!vivo) return;
+      if (r.erro) { mostrar('erro', tbTextoErro('abrir as imagens', r.erro, false)); return; }
+      if (falta.some(function (c) { return !r.data[c]; })) mostrar('erro', 'Não consegui abrir uma ou mais imagens (já não existem?).');
+      setUrlsMap(function (prev) { var n = Object.assign({}, prev); Object.keys(r.data).forEach(function (k) { n[k] = { url: r.data[k], ate: Date.now() + TB_URL_SEGUNDOS * 1000 }; }); return n; });
+    });
+    return function () { vivo = false; };
+  }, [chavePrecisos, ecra]);
+  // Ctrl+V com uma imagem na área de transferência acrescenta um bloco de imagem à folha aberta.
+  var editorAberto = ecra === 'editor' && !!editor && editor.modo === 'd' && !modal && !imgEd;
+  React.useEffect(function () {
+    if (!editorAberto) return;
+    var f = function (e) { var fs = tbImagensDoClipboard(e.clipboardData); if (!fs.length) return; e.preventDefault(); adicionarImagens(fs); };
+    document.addEventListener('paste', f);
+    return function () { document.removeEventListener('paste', f); };
+  }, [editorAberto]);
+
   var trocaNaLista = function (setter, row) {
     setter(function (prev) {
       var achou = false;
@@ -842,9 +1115,9 @@ function TabelasApp(props) {
   var novoEditor = function (modo, id, nova, base, dadosServidor, dadosAtuais, origem, recuperado) {
     return { modo: modo, id: id, nova: nova, base: base, dados: dadosAtuais, orig: JSON.stringify(dadosServidor), guardadoEm: null, origem: origem || 'home', recuperado: !!recuperado };
   };
-  var abrirNovaFolha = function (dados, origem) {
+  var abrirNovaFolha = function (dados, origem, idFixo) {
     var d = tbNormDados('d', dados);
-    setEditor(novoEditor('d', tbNovoId(), true, null, d, d, origem)); setEcra('editor');
+    setEditor(novoEditor('d', idFixo || tbNovoId(), true, null, d, d, origem)); setEcra('editor');
   };
   var abrirNovoModelo = function (dados, origem) {
     var d = tbNormDados('m', dados);
@@ -858,7 +1131,7 @@ function TabelasApp(props) {
     if (r && r.dados && JSON.stringify(tbNormDados(modo, r.dados)) !== JSON.stringify(servidor)) {
       setModal({ titulo: 'Rascunho por guardar', texto: 'Há um rascunho deste aparelho (' + tbFmtHora(r.quando) + ') com alterações que não foram guardadas.', botoes: [
         { rot: 'Recuperar o rascunho', tipo: 'primario', fn: function () { abre(tbNormDados(modo, r.dados), r.base || row.editado, true); } },
-        { rot: 'Descartar o rascunho', tipo: 'sec', fn: function () { tbRascApagar(chave); abre(servidor, row.editado, false); } },
+        { rot: 'Descartar o rascunho', tipo: 'sec', fn: function () { tbRascApagar(chave); if (modo === 'd') limparImagens(tbDiff(tbCaminhosImagens(tbNormBlocos(r.dados.blocos)), tbCaminhosImagens(servidor.blocos))); abre(servidor, row.editado, false); } },
         { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
       return;
     }
@@ -876,11 +1149,35 @@ function TabelasApp(props) {
   };
   var descartarRascunho = function (r) {
     setModal({ titulo: 'Descartar rascunho?', texto: 'O rascunho guardado neste aparelho vai ser apagado. Não dá para desfazer.', botoes: [
-      { rot: 'Descartar', tipo: 'perigo', fn: function () { tbRascApagar(r.chave); setModal(null); setRascVer(function (n) { return n + 1; }); } },
+      { rot: 'Descartar', tipo: 'perigo', fn: function () {
+        tbRascApagar(r.chave); setModal(null);
+        if (r.obj.modo === 'd') {
+          var ex = null; docsRef.current.forEach(function (x) { if (x.id === r.obj.id) ex = x; });
+          limparImagens(tbDiff(tbCaminhosImagens(tbNormBlocos(r.obj.dados.blocos)), ex ? tbCaminhosImagens(tbNormBlocos(ex.blocos)) : []));
+        }
+        setRascVer(function (n) { return n + 1; });
+      } },
       { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
   };
 
+  // Apaga do Storage imagens que já ninguém usa. Falhar aqui não impede nada: avisa e fica registado.
+  var limparImagens = function (caminhos) {
+    if (!caminhos.length || !db) return;
+    tbRemoverImgs(db, caminhos).then(function (r) {
+      if (r.erro) mostrar('info', 'Não consegui apagar ' + caminhos.length + (caminhos.length === 1 ? ' imagem' : ' imagens') + ' que já não se usa; fica no armazenamento.');
+    });
+  };
+  // Imagens que já estão guardadas na base para esta folha (as outras só existem neste editor).
+  var guardadasNoEditor = function (ed) {
+    if (!ed || ed.nova || ed.modo !== 'd') return [];
+    try { return tbCaminhosImagens(tbNormBlocos(JSON.parse(ed.orig).blocos)); } catch (e) { tbLog('ler o estado guardado', e); return []; }
+  };
   var mudarDados = function (patch) {
+    var ed = editorRef.current;
+    if (ed && ed.modo === 'd' && patch.blocos) {
+      // Imagem tirada da folha: se nunca foi guardada, apaga-se já; se já estava guardada, só depois de guardar.
+      limparImagens(tbDiff(tbDiff(tbCaminhosImagens(ed.dados.blocos), tbCaminhosImagens(patch.blocos)), guardadasNoEditor(ed)));
+    }
     setEditor(function (prev) { return prev ? Object.assign({}, prev, { dados: Object.assign({}, prev.dados, patch) }) : prev; });
   };
   var fecharEditor = function () {
@@ -893,18 +1190,19 @@ function TabelasApp(props) {
       setModal(null);
       var s = tbNormDados(ed.modo, ed.modo === 'd' ? tbDadosDoc(servidor) : tbDadosModelo(servidor));
       trocaNaLista(ed.modo === 'd' ? setDocs : setModelos, servidor);
+      if (ed.modo === 'd') limparImagens(tbDiff(tbCaminhosImagens(ed.dados.blocos), guardadasNoEditor(ed).concat(tbCaminhosImagens(s.blocos))));
       setEditor(function (prev) { return prev && prev.id === ed.id ? Object.assign({}, prev, { dados: s, orig: JSON.stringify(s), base: servidor.editado, recuperado: false }) : prev; });
     };
     if (!servidor) {
       setModal({ titulo: 'Apagada noutro aparelho', texto: 'Esta ' + (ed.modo === 'd' ? 'folha' : 'modelo') + ' foi apagada noutro aparelho. O que fazes ao que tens aqui?', botoes: [
         { rot: 'Guardar como nova', tipo: 'primario', fn: function () { setModal(null); guardar({ comoNova: true }); } },
-        { rot: 'Descartar o que tenho aqui', tipo: 'perigo', fn: function () { setModal(null); tbRascApagar(chaveRasc(ed.modo, ed.id)); tiraDaLista(ed.modo === 'd' ? setDocs : setModelos, ed.id); fecharEditor(); } },
+        { rot: 'Descartar o que tenho aqui', tipo: 'perigo', fn: function () { setModal(null); tbRascApagar(chaveRasc(ed.modo, ed.id)); if (ed.modo === 'd') limparImagens(tbCaminhosImagens(ed.dados.blocos)); tiraDaLista(ed.modo === 'd' ? setDocs : setModelos, ed.id); fecharEditor(); } },
         { rot: 'Continuar a editar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
       return;
     }
     setModal({ titulo: 'Alterada noutro aparelho', texto: 'Esta ' + (ed.modo === 'd' ? 'folha' : 'modelo') + ' foi alterada noutro aparelho (' + tbFmtHora(servidor.editado) + ') depois de a abrires. Não gravei, para não apagar esse trabalho.', botoes: [
       { rot: 'Usar a versão do outro aparelho', tipo: 'primario', fn: recarregaDoServidor },
-      { rot: 'Guardar a minha por cima', tipo: 'perigo', fn: function () { setModal(null); guardar({ base: servidor.editado }); } },
+      { rot: 'Guardar a minha por cima', tipo: 'perigo', fn: function () { setModal(null); guardar({ base: servidor.editado, caminhosAntigos: ed.modo === 'd' ? tbCaminhosImagens(tbNormBlocos(servidor.blocos)) : [] }); } },
       { rot: 'Continuar a editar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
   };
 
@@ -929,6 +1227,11 @@ function TabelasApp(props) {
       if (r.erro) { mostrar('erro', tbTextoErro('guardar', r.erro, true)); return false; }
       if (r.conflito) { conflitoNoGuardar(ed, r.servidor); return false; }
       var row = r.row;
+      if (ed.modo === 'd') {
+        // O que estava guardado e já não está na folha (imagem tirada ou substituída) apaga-se do Storage só agora que a base confirmou.
+        var antes = (ed.nova || opcoes.comoNova) ? [] : guardadasNoEditor(ed);
+        limparImagens(tbDiff(antes.concat(opcoes.caminhosAntigos || []), tbCaminhosImagens(dadosGuardados.blocos)));
+      }
       trocaNaLista(ed.modo === 'd' ? setDocs : setModelos, row);
       setEditor(function (prev) { return prev && prev.id === ed.id ? Object.assign({}, prev, { nova: false, base: row.editado, orig: JSON.stringify(dadosGuardados), guardadoEm: new Date(), recuperado: false }) : prev; });
       return true;
@@ -943,13 +1246,21 @@ function TabelasApp(props) {
       { rot: 'Continuar a editar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
   };
 
+  // Apagar uma folha apaga primeiro as suas imagens; se isso falhar, a folha não se apaga (para não ficarem imagens órfãs).
+  var apagarComImagens = function (modo, tabela, row) {
+    var caminhos = modo === 'd' ? tbCaminhosImagens(tbNormBlocos(row.blocos)) : [];
+    return tbRemoverImgs(db, caminhos).then(function (ri) {
+      if (ri.erro) return { erro: { message: 'Não apaguei a folha porque não consegui apagar as suas imagens: ' + tbMsgErro(ri.erro) }, op: 'apagar imagens' };
+      return tbApagar(db, tabela, row.id);
+    });
+  };
   var apagarItem = function (modo, row, depois) {
     var nome = modo === 'd' ? (row.titulo || 'Sem título') : row.nome;
     var tabela = modo === 'd' ? TB_DOCS : TB_MODS;
     setModal({ titulo: modo === 'd' ? 'Apagar folha?' : 'Apagar modelo?', texto: '«' + nome + '»' + (modo === 'd' ? ' de ' + tbFmt(row.data_doc) : '') + ' vai ser apagado. Não dá para desfazer.', botoes: [
       { rot: 'Apagar', tipo: 'perigo', fn: function () {
         setModal(null); setOcupado('A apagar…');
-        tbApagar(db, tabela, row.id).then(function (r) {
+        apagarComImagens(modo, tabela, row).then(function (r) {
           setOcupado('');
           if (r.erro) { mostrar('erro', tbTextoErro('apagar', r.erro, true)); carregar(); return; }
           tiraDaLista(modo === 'd' ? setDocs : setModelos, row.id);
@@ -965,7 +1276,7 @@ function TabelasApp(props) {
     var ed = editorRef.current; if (!ed) return;
     if (ed.nova) {
       setModal({ titulo: 'Descartar?', texto: 'Esta ' + (ed.modo === 'd' ? 'folha' : 'modelo') + ' ainda não foi guardada. O rascunho deste aparelho vai ser apagado.', botoes: [
-        { rot: 'Descartar', tipo: 'perigo', fn: function () { setModal(null); tbRascApagar(chaveRasc(ed.modo, ed.id)); setEditor(function (e) { return e ? Object.assign({}, e, { orig: JSON.stringify(e.dados) }) : e; }); fecharEditor(); } },
+        { rot: 'Descartar', tipo: 'perigo', fn: function () { setModal(null); tbRascApagar(chaveRasc(ed.modo, ed.id)); if (ed.modo === 'd') limparImagens(tbCaminhosImagens(ed.dados.blocos)); setEditor(function (e) { return e ? Object.assign({}, e, { orig: JSON.stringify(e.dados) }) : e; }); fecharEditor(); } },
         { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
       return;
     }
@@ -981,11 +1292,15 @@ function TabelasApp(props) {
       { rot: 'Duplicar', tipo: 'primario', exigeValido: true, fn: function (v) {
         setModal(null); setOcupado('A duplicar…');
         var delta = doc.imprimir_ate ? tbDiasEntre(doc.data_doc, v.data) : 0;
-        var row = { member_id: owner, titulo: doc.titulo, data_doc: v.data, orientacao: doc.orientacao, etiqueta: doc.etiqueta, imprimir_ate: doc.imprimir_ate ? tbSomaDias(doc.imprimir_ate, delta) : null, blocos: tbClonaBlocos(doc.blocos, false) };
-        tbInserir(db, TB_DOCS, row).then(function (r) {
-          setOcupado('');
-          if (r.erro) { mostrar('erro', tbTextoErro('duplicar', r.erro, true)); return; }
-          trocaNaLista(setDocs, r.row); mostrar('ok', 'Duplicada para ' + tbFmt(v.data) + '.');
+        var novoId = tbNovoId();
+        tbCopiarImagensDoc(db, uid, novoId, doc.blocos).then(function (c) {
+          if (c.erro) { setOcupado(''); mostrar('erro', tbTextoErro('copiar as imagens', c.erro, true)); return; }
+          var row = { id: novoId, member_id: owner, titulo: doc.titulo, data_doc: v.data, orientacao: doc.orientacao, etiqueta: doc.etiqueta, imprimir_ate: doc.imprimir_ate ? tbSomaDias(doc.imprimir_ate, delta) : null, blocos: c.blocos };
+          return tbInserir(db, TB_DOCS, row).then(function (r) {
+            setOcupado('');
+            if (r.erro) { limparImagens(c.copiados); mostrar('erro', tbTextoErro('duplicar', r.erro, true)); return; }
+            trocaNaLista(setDocs, r.row); mostrar('ok', 'Duplicada para ' + tbFmt(v.data) + '.');
+          });
         });
       } },
       { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
@@ -1027,10 +1342,10 @@ function TabelasApp(props) {
     setModal({ titulo: 'Guardar como modelo', campos: [{ k: 'nome', rot: 'Nome do modelo', tipo: 'text', valor: ed.dados.titulo || '', max: 200, obrigatorio: true }, { k: 'manter', rot: 'Manter o conteúdo das linhas', tipo: 'checkbox', valor: false }], botoes: [
       { rot: 'Guardar modelo', tipo: 'primario', exigeValido: true, fn: function (v) {
         setModal(null); setOcupado('A guardar o modelo…');
-        tbInserir(db, TB_MODS, { member_id: owner, nome: String(v.nome).trim().slice(0, 200), orientacao: ed.dados.orientacao, blocos: tbClonaBlocos(ed.dados.blocos, !v.manter) }).then(function (r) {
+        tbInserir(db, TB_MODS, { member_id: owner, nome: String(v.nome).trim().slice(0, 200), orientacao: ed.dados.orientacao, blocos: tbClonaBlocos(tbSemImagens(ed.dados.blocos), !v.manter) }).then(function (r) {
           setOcupado('');
           if (r.erro) { mostrar('erro', tbTextoErro('guardar o modelo', r.erro, true)); return; }
-          trocaNaLista(setModelos, r.row); mostrar('ok', 'Modelo «' + r.row.nome + '» guardado.');
+          trocaNaLista(setModelos, r.row); mostrar('ok', 'Modelo «' + r.row.nome + '» guardado.' + (tbCaminhosImagens(ed.dados.blocos).length ? ' (As imagens não entram nos modelos.)' : ''));
         });
       } },
       { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
@@ -1041,7 +1356,65 @@ function TabelasApp(props) {
   var repetirUltima = function () {
     var ultima = docsRef.current.slice().sort(tbOrdemRecente)[0];
     if (!ultima) { mostrar('info', 'Ainda não há nenhuma folha para repetir.'); return; }
-    abrirNovaFolha({ titulo: ultima.titulo, data_doc: tbSomaDias(ultima.data_doc, 7), orientacao: ultima.orientacao, etiqueta: ultima.etiqueta, imprimir_ate: ultima.imprimir_ate ? tbSomaDias(ultima.imprimir_ate, 7) : '', blocos: tbClonaBlocos(ultima.blocos, false) }, 'home');
+    var novoId = tbNovoId();
+    setOcupado('A preparar…');
+    tbCopiarImagensDoc(db, uid, novoId, ultima.blocos).then(function (c) {
+      setOcupado('');
+      if (c.erro) { mostrar('erro', tbTextoErro('copiar as imagens', c.erro, true)); return; }
+      abrirNovaFolha({ titulo: ultima.titulo, data_doc: tbSomaDias(ultima.data_doc, 7), orientacao: ultima.orientacao, etiqueta: ultima.etiqueta, imprimir_ate: ultima.imprimir_ate ? tbSomaDias(ultima.imprimir_ate, 7) : '', blocos: c.blocos }, 'home', novoId);
+    });
+  };
+
+  // Acrescenta imagens à folha aberta: comprime, envia para o Storage e só depois cria o bloco (se falhar, nada fica na folha).
+  var adicionarImagens = function (ficheiros) {
+    var ed = editorRef.current;
+    if (!ed || ed.modo !== 'd') return Promise.resolve(false);
+    if (!db || !tbIdsOk(uid, ed.id)) { mostrar('erro', 'Não consegui identificar a sessão para enviar imagens.'); return Promise.resolve(false); }
+    var seq = Promise.resolve(true);
+    ficheiros.forEach(function (f) {
+      seq = seq.then(function () {
+        setOcupado('A preparar a imagem…');
+        return tbComprimir(f).then(function (r) {
+          var caminho = tbCaminhoImg(uid, ed.id);
+          setOcupado('A enviar a imagem…');
+          return tbEnviarImg(db, caminho, r.blob).then(function (u) {
+            if (u.erro) { mostrar('erro', tbTextoErro('enviar a imagem', u.erro, true)); return false; }
+            setEditor(function (prev) { return prev && prev.id === ed.id ? Object.assign({}, prev, { dados: Object.assign({}, prev.dados, { blocos: prev.dados.blocos.concat([tbNovoBlocoImagem(caminho, r.w, r.h)]) }) }) : prev; });
+            return true;
+          });
+        }, function (e) { tbLog('preparar a imagem', e); mostrar('erro', 'Não consegui usar a imagem: ' + tbMsgErro(e)); return false; });
+      });
+    });
+    return seq.then(function (ok) { setOcupado(''); return ok; });
+  };
+  var colarImagem = function () {
+    if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') { mostrar('info', 'Este navegador não deixa ler a área de transferência por botão. Usa Ctrl+V (ou ⌘V) com a imagem copiada.'); return; }
+    navigator.clipboard.read().then(function (itens) {
+      var achado = null;
+      itens.forEach(function (it) { it.types.forEach(function (t) { if (!achado && /^image\//.test(t)) achado = { it: it, t: t }; }); });
+      if (!achado) { mostrar('info', 'Não há nenhuma imagem na área de transferência.'); return; }
+      return achado.it.getType(achado.t).then(function (blob) { return adicionarImagens([blob]); });
+    }).then(null, function (e) { tbLog('colar a imagem', e); mostrar('erro', 'Não consegui ler a área de transferência: ' + tbMsgErro(e) + '. Usa Ctrl+V.'); });
+  };
+  // Editar uma imagem parte da versão guardada (já tratada) e guarda uma versão nova; a antiga apaga-se quando a folha for guardada.
+  var editarImagem = function (b) {
+    setOcupado('A abrir a imagem…');
+    tbBaixarImg(db, b.path).then(function (r) {
+      setOcupado('');
+      if (r.erro || !r.data) { mostrar('erro', tbTextoErro('abrir a imagem', r.erro || { message: 'sem dados' }, false)); return; }
+      setImgEd({ blocoId: b.id, blob: r.data });
+    });
+  };
+  var guardarImagemEditada = function (blob, w, h) {
+    var ed = editorRef.current, alvo = imgEd;
+    if (!ed || !alvo) return Promise.resolve(false);
+    var caminho = tbCaminhoImg(uid, ed.id);
+    return tbEnviarImg(db, caminho, blob).then(function (u) {
+      if (u.erro) { mostrar('erro', tbTextoErro('enviar a imagem tratada', u.erro, true)); return false; }
+      mudarDados({ blocos: ed.dados.blocos.map(function (b) { return b.id === alvo.blocoId ? Object.assign({}, b, { path: caminho, w: w, h: h }) : b; }) });
+      setImgEd(null);
+      return true;
+    });
   };
 
   var marcar = function (id, v) { setSel(function (s) { var n = Object.assign({}, s); if (v) n[id] = true; else delete n[id]; return n; }); };
@@ -1092,6 +1465,7 @@ function TabelasApp(props) {
     conteudo = tbH(TbEditor, { modo: editor.modo, dados: editor.dados, orig: editor.orig, nova: editor.nova, guardadoEm: editor.guardadoEm, recuperado: editor.recuperado, larg: larg, ocupado: !!ocupado,
       etiquetas: tbEtiquetas(docs), estadoDoc: rowAtual ? tbEstado(rowAtual) : 'por_imprimir',
       onDados: mudarDados, onRemoverBloco: function (i) { mudarDados({ blocos: tbRemover(editor.dados.blocos, i) }); },
+      onFicheirosImagem: adicionarImagens, onColarImagem: colarImagem, onEditarImagem: editarImagem,
       onGuardar: function () { guardar(); }, onVoltar: voltarEditor, onImprimir: imprimirEditor, onModelo: guardarComoModelo, onDuplicar: duplicarEditor, onApagar: apagarEditor });
   } else if (ecra === 'impressao') {
     var docsImpr = imprIds.map(function (id) { var r = null; docs.forEach(function (x) { if (x.id === id) r = x; }); return r; }).filter(Boolean).sort(function (a, b) { return a.data_doc < b.data_doc ? -1 : 1; });
@@ -1112,13 +1486,14 @@ function TabelasApp(props) {
   }
   var mostraBarraSel = nSel > 0 && (ecra === 'home' || ecra === 'arquivo' || ecra === 'porimprimir') && carga === 'ok';
 
-  return tbH('div', { className: 'tb-app', style: Object.assign({}, wrap, { paddingBottom: mostraBarraSel ? 90 : 0 }) },
+  return tbH(TbUrlsCtx.Provider, { value: ctxUrls }, tbH('div', { className: 'tb-app', style: Object.assign({}, wrap, { paddingBottom: mostraBarraSel ? 90 : 0 }) },
     tbH(TbEstilos, null),
     tbH(TbAviso, { aviso: aviso, onFechar: function () { setAviso(null); } }),
     ocupado ? tbH('div', { className: 'tb-no-print', style: { position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1900, background: TB_ACENTO, color: TB_ACENTO_TXT, textAlign: 'center', fontWeight: 900, padding: 6 } }, ocupado) : null,
     conteudo,
     mostraBarraSel ? tbH(TbBarraSel, { n: selDocs.length, onImprimir: function () { abrirImpressao(selDocs, ecra); }, onLimpar: function () { setSel({}); } }) : null,
-    modal ? tbH(TbDialogo, { key: modal.titulo + (modal.texto || ''), titulo: modal.titulo, texto: modal.texto, campos: modal.campos, botoes: modal.botoes }) : null);
+    modal ? tbH(TbDialogo, { key: modal.titulo + (modal.texto || ''), titulo: modal.titulo, texto: modal.texto, campos: modal.campos, botoes: modal.botoes }) : null,
+    imgEd ? tbH(TbEditorImagemModal, { blob: imgEd.blob, onCancelar: function () { setImgEd(null); }, onGuardar: guardarImagemEditada }) : null));
 }
 
 // Cartão no menu (só admin): acrescenta-se aqui para não mexer no src/02-theme.js. O render fica em src/10-shell.js.
