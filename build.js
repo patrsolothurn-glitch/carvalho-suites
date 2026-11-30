@@ -47,6 +47,7 @@ const JS_SECTIONS = [
   '22-home-extras.js', // Home: popup Kompliment des Tages, tempo, painel admin do Kompliment
   '23-app-notas.js', // app Notas Carvalho
   '24-app-saude.js', // app Carvalho Saúde — papéis clínicos e Zeugnis (admin only)
+  '25-app-tabelas.js', // app Carvalho Tabelas — folhas A4 de tabelas para imprimir (admin only)
   '10-shell.js', // CarvalhoSuite — menu principal, login, Definições, Perfil, Avisos
 ];
 
