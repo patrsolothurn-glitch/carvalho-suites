@@ -412,6 +412,101 @@ function tbComprimir(blob) {
     return tbCanvasParaJpeg(c);
   });
 }
+// ── colar do Excel / Word (Passo 3): lê text/html (<table>) e, se não houver, text/plain separado por tabs ──
+var TB_COLAR_MAX_LINHAS = 500;
+var TB_COLAR_MAX_COLUNAS = 40;
+var TB_COLAR_MAX_CELULA = 2000;
+function tbLimpaCelula(t) {
+  return String(t == null ? '' : t).replace(/\u00a0/g, ' ').replace(/[ \t\f\v]+/g, ' ').replace(/ *\n */g, '\n').replace(/\n{2,}/g, '\n').replace(/^[\s]+|[\s]+$/g, '').slice(0, TB_COLAR_MAX_CELULA);
+}
+// Texto de uma célula HTML: <br> e parágrafos viram quebras de linha (Excel e Word).
+function tbTextoCelulaHtml(td) {
+  var c = td.cloneNode(true), i, l;
+  l = c.querySelectorAll('br'); for (i = 0; i < l.length; i++) l[i].replaceWith('\n');
+  l = c.querySelectorAll('p,div,li'); for (i = 0; i < l.length; i++) l[i].append('\n');
+  return tbLimpaCelula(c.textContent);
+}
+// Matriz de strings a partir do HTML copiado (colspan e rowspan respeitados), ou null se não houver tabela.
+function tbMatrizDeHtml(html) {
+  if (!html || !/<table[\s>]/i.test(html) || typeof DOMParser === 'undefined') return null;
+  var doc = new DOMParser().parseFromString(html, 'text/html'), tab = doc.querySelector('table');
+  if (!tab) return null;
+  var grelha = [], ocupado = {};
+  Array.prototype.forEach.call(tab.rows, function (tr, r) {
+    var c = 0; grelha[r] = grelha[r] || [];
+    Array.prototype.forEach.call(tr.cells, function (td) {
+      while (ocupado[r + ',' + c]) c++;
+      var cs = Math.max(1, parseInt(td.getAttribute('colspan'), 10) || 1), rs = Math.max(1, parseInt(td.getAttribute('rowspan'), 10) || 1);
+      if (cs > TB_COLAR_MAX_COLUNAS) cs = TB_COLAR_MAX_COLUNAS;
+      if (rs > TB_COLAR_MAX_LINHAS) rs = TB_COLAR_MAX_LINHAS;
+      for (var dr = 0; dr < rs; dr++) for (var dc = 0; dc < cs; dc++) {
+        grelha[r + dr] = grelha[r + dr] || [];
+        grelha[r + dr][c + dc] = (dr === 0 && dc === 0) ? tbTextoCelulaHtml(td) : '';
+        if (dr || dc) ocupado[(r + dr) + ',' + (c + dc)] = true;
+      }
+      c += cs;
+    });
+  });
+  var out = grelha.filter(function (x) { return !!x; }), n = 0;
+  out.forEach(function (x) { n = Math.max(n, x.length); });
+  return out.map(function (x) { var y = []; for (var i = 0; i < n; i++) y.push(x[i] == null ? '' : x[i]); return y; });
+}
+// TSV do Excel: colunas por tab, linhas por \n, células com aspas quando têm tab/quebra/aspas ("" = aspa).
+function tbMatrizDeTexto(t) {
+  var rows = [], row = [], f = '', q = false, i, n = t.length;
+  for (i = 0; i < n; i++) {
+    var c = t.charAt(i);
+    if (q) { if (c === '"') { if (t.charAt(i + 1) === '"') { f += '"'; i++; } else q = false; } else f += c; }
+    else if (c === '"' && f === '') q = true;
+    else if (c === '\t') { row.push(f); f = ''; }
+    else if (c === '\n' || c === '\r') { if (c === '\r' && t.charAt(i + 1) === '\n') i++; row.push(f); rows.push(row); row = []; f = ''; }
+    else f += c;
+  }
+  if (f !== '' || row.length) { row.push(f); rows.push(row); }
+  var m = 0; rows.forEach(function (x) { m = Math.max(m, x.length); });
+  return rows.map(function (x) { var y = []; for (var k = 0; k < m; k++) y.push(k < x.length ? tbLimpaCelula(x[k]) : ''); return y; });
+}
+// Devolve null (não é uma tabela: deixa o colar normal), {erro} (demasiado grande) ou {matriz}.
+function tbLerClipboardTabela(dt) {
+  if (!dt) return null;
+  var html = '', texto = '', m = null;
+  try { html = dt.getData('text/html') || ''; } catch (e) { tbLog('ler text/html', e); }
+  try { texto = dt.getData('text/plain') || ''; } catch (e) { tbLog('ler text/plain', e); }
+  try { m = tbMatrizDeHtml(html); } catch (e) { tbLog('ler a tabela do HTML', e); m = null; }
+  if (!m || !m.length) m = texto.indexOf('\t') !== -1 ? tbMatrizDeTexto(texto) : null;
+  if (!m || !m.length) return null;
+  var nc = m[0].length;
+  if (m.length === 1 && nc <= 1) return null;                    // uma só célula: colar normal no campo
+  if (m.length > TB_COLAR_MAX_LINHAS || nc > TB_COLAR_MAX_COLUNAS) return { erro: 'A tabela copiada é demasiado grande (' + m.length + ' linhas × ' + nc + ' colunas; máximo ' + TB_COLAR_MAX_LINHAS + ' × ' + TB_COLAR_MAX_COLUNAS + '). Copia um pedaço mais pequeno.' };
+  return { matriz: m };
+}
+function tbClipboardTemTexto(dt) {
+  if (!dt || !dt.types) return false;
+  for (var i = 0; i < dt.types.length; i++) { if (dt.types[i] === 'text/plain' || dt.types[i] === 'text/html') return true; }
+  return false;
+}
+// modo 'substituir': o nº de colunas passa a ser o da cópia (larguras mantidas onde já havia coluna); cab = 1.ª linha são os cabeçalhos.
+// modo 'acrescentar': junta as linhas no fim e cria as colunas que faltarem.
+function tbAplicaColagem(b, m, modo, cab) {
+  var nc = 0; m.forEach(function (r) { nc = Math.max(nc, r.length); });
+  var pad = function (r, n) { var o = []; for (var i = 0; i < n; i++) o.push(i < r.length ? r[i] : ''); return o; };
+  if (modo === 'substituir') {
+    var cols = [];
+    for (var i = 0; i < nc; i++) {
+      var velha = b.cols[i];
+      cols.push({ id: velha ? velha.id : tbNovoId(), n: cab ? (m[0][i] || '') : (velha ? velha.n : 'Coluna ' + (i + 1)), w: velha ? velha.w : 2 });
+    }
+    var dados = cab ? m.slice(1) : m;
+    return Object.assign({}, b, { cols: cols, rows: dados.map(function (r) { return { id: tbNovoId(), c: pad(r, nc) }; }) });
+  }
+  var cols2 = b.cols.slice();
+  while (cols2.length < nc) cols2.push(tbNovaColuna('Coluna ' + (cols2.length + 1)));
+  return Object.assign({}, b, {
+    cols: cols2,
+    rows: b.rows.map(function (r) { return { id: r.id, c: pad(r.c, cols2.length) }; }).concat(m.map(function (r) { return { id: tbNovoId(), c: pad(r, cols2.length) }; }))
+  });
+}
+
 function tbImagensDoClipboard(dt) {
   var out = [];
   if (!dt || !dt.items) return out;
@@ -444,7 +539,7 @@ function TbChip(p) {
 function TbInput(p) {
   return tbH('input', {
     type: p.tipo || 'text', value: p.valor == null ? '' : p.valor, maxLength: p.max, placeholder: p.placeholder || '', autoComplete: 'off', autoCorrect: 'off',
-    list: p.lista, disabled: p.disabled, 'aria-label': p.rot || p.placeholder || '',
+    list: p.lista, disabled: p.disabled, 'aria-label': p.rot || p.placeholder || '', onPaste: p.onPegar, 'data-tb-cel': p.celula ? '1' : undefined,
     onChange: function (e) { p.onMudar(e.target.value); }, style: Object.assign(tbEstiloInput(), p.style || {})
   });
 }
@@ -578,6 +673,13 @@ function TbCaixaBloco(p) {
 }
 function TbEditorTabela(p) {
   var b = p.bloco, on = p.onChange;
+  // Ctrl+V de células do Excel / tabela do Word: pergunta se substitui ou acrescenta. Uma só célula cola-se normalmente.
+  var pegar = function (e) {
+    var r = tbLerClipboardTabela(e.clipboardData);
+    if (!r) return;
+    e.preventDefault(); e.nativeEvent.__tbTabela = true;
+    p.aoColarTabela(r);
+  };
   return tbH(TbCaixaBloco, { titulo: '▦ Tabela', primeiro: p.primeiro, ultimo: p.ultimo, onMover: p.onMover, onRemover: p.onRemover },
     tbH('div', { style: { marginBottom: 10 } }, tbH(TbInput, { valor: b.titulo, max: 120, placeholder: 'Título da tabela (opcional)', onMudar: function (v) { on(Object.assign({}, b, { titulo: v })); } })),
     tbH('div', { style: { overflowX: 'auto', paddingBottom: 6 } },
@@ -586,7 +688,7 @@ function TbEditorTabela(p) {
           tbH('th', { style: { width: 44 } }),
           b.cols.map(function (c, ci) {
             return tbH('th', { key: c.id, style: { minWidth: 150, verticalAlign: 'top', textAlign: 'left' } },
-              tbH(TbInput, { valor: c.n, max: 80, rot: 'Cabeçalho da coluna ' + (ci + 1), placeholder: 'Cabeçalho', style: { fontWeight: 800 }, onMudar: function (v) { on(tbTabCab(b, ci, v)); } }),
+              tbH(TbInput, { valor: c.n, max: 80, rot: 'Cabeçalho da coluna ' + (ci + 1), placeholder: 'Cabeçalho', onPegar: pegar, celula: true, style: { fontWeight: 800 }, onMudar: function (v) { on(tbTabCab(b, ci, v)); } }),
               tbH('div', { style: { display: 'flex', gap: 3, marginTop: 4, flexWrap: 'wrap' } },
                 tbH(TbBtn, { pequeno: true, rot: 'Coluna para a esquerda', disabled: ci === 0, onClick: function () { on(tbTabMoverColuna(b, ci, -1)); } }, '◀'),
                 tbH(TbBtn, { pequeno: true, rot: 'Coluna para a direita', disabled: ci === b.cols.length - 1, onClick: function () { on(tbTabMoverColuna(b, ci, 1)); } }, '▶'),
@@ -604,7 +706,7 @@ function TbEditorTabela(p) {
                 tbH(TbBtn, { pequeno: true, tipo: 'perigo', rot: 'Remover linha', onClick: function () { on(tbTabRemLinha(b, ri)); } }, '✕'))),
             r.c.map(function (x, ci) {
               return tbH('td', { key: b.cols[ci].id, style: { verticalAlign: 'top' } },
-                tbH(TbInput, { valor: x, rot: 'Linha ' + (ri + 1) + ', ' + (b.cols[ci].n || 'coluna ' + (ci + 1)), onMudar: function (v) { on(tbTabCel(b, ri, ci, v)); } }));
+                tbH(TbInput, { valor: x, rot: 'Linha ' + (ri + 1) + ', ' + (b.cols[ci].n || 'coluna ' + (ci + 1)), onPegar: pegar, celula: true, onMudar: function (v) { on(tbTabCel(b, ri, ci, v)); } }));
             }));
         })))),
     tbH('div', { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
@@ -630,7 +732,7 @@ function TbEditorBlocos(p) {
     blocos.map(function (b, i) {
       var comum = { key: b.id, bloco: b, primeiro: i === 0, ultimo: i === blocos.length - 1,
         onMover: function (d) { p.onChange(tbMover(blocos, i, d)); }, onRemover: function () { p.onRemover(i); },
-        onChange: function (nb) { p.onChange(tbSubst(blocos, i, nb)); }, aoEditarImagem: p.aoEditarImagem };
+        onChange: function (nb) { p.onChange(tbSubst(blocos, i, nb)); }, aoEditarImagem: p.aoEditarImagem, aoColarTabela: function (r) { p.aoColarTabela(b.id, r); } };
       return b.tipo === 'tabela' ? tbH(TbEditorTabela, comum) : b.tipo === 'texto' ? tbH(TbEditorTexto, comum) : b.tipo === 'imagem' ? tbH(TbEditorImagem, comum) : tbH(TbEditorOutro, comum);
     }),
     tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
@@ -767,7 +869,7 @@ function TbEditor(p) {
     modo === 'd' && estado === 'alterada' ? tbH('div', { style: { background: T.red, color: '#fff', borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Alterada depois de impressa — volta a contar como por imprimir.') : null,
     p.recuperado ? tbH('div', { style: { background: TB_ACENTO, color: TB_ACENTO_TXT, borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Rascunho recuperado deste aparelho. Ainda não está guardado na base.') : null,
     meta, acoes,
-    tbH(TbEditorBlocos, { blocos: d.blocos, onChange: function (b) { p.onDados({ blocos: b }); }, onRemover: p.onRemoverBloco, aoEditarImagem: p.onEditarImagem,
+    tbH(TbEditorBlocos, { blocos: d.blocos, onChange: function (b) { p.onDados({ blocos: b }); }, onRemover: p.onRemoverBloco, aoEditarImagem: p.onEditarImagem, aoColarTabela: p.onColarTabela,
       extras: modo === 'd' ? tbH(TbBotoesImagem, { onFicheiros: p.onFicheirosImagem, onColar: p.onColarImagem }) : null }));
   var previa = tbH('div', { style: { flexShrink: 0, width: larguraPrev, position: estreito ? 'static' : 'sticky', top: 70, alignSelf: 'flex-start' } },
     tbH('div', { style: { fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', marginBottom: 6 } }, 'Pré-visualização A4 ' + (d.orientacao === 'horizontal' ? 'horizontal' : 'vertical')),
@@ -1098,7 +1200,13 @@ function TabelasApp(props) {
   var editorAberto = ecra === 'editor' && !!editor && editor.modo === 'd' && !modal && !imgEd;
   React.useEffect(function () {
     if (!editorAberto) return;
-    var f = function (e) { var fs = tbImagensDoClipboard(e.clipboardData); if (!fs.length) return; e.preventDefault(); adicionarImagens(fs); };
+    var f = function (e) {
+      if (e.__tbTabela) return;                                       // já tratado como tabela colada numa célula
+      var fs = tbImagensDoClipboard(e.clipboardData); if (!fs.length) return;
+      var t = e.target, emCampo = !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+      if (emCampo && tbClipboardTemTexto(e.clipboardData)) return;    // texto (ex.: células do Excel, que também trazem imagem) cola-se no campo
+      e.preventDefault(); adicionarImagens(fs);
+    };
     document.addEventListener('paste', f);
     return function () { document.removeEventListener('paste', f); };
   }, [editorAberto]);
@@ -1365,6 +1473,23 @@ function TabelasApp(props) {
     });
   };
 
+  // Pergunta como juntar a tabela colada ao bloco: substituir (com ou sem cabeçalhos) ou acrescentar. O nº de colunas ajusta-se sozinho.
+  var colarTabela = function (blocoId, r) {
+    if (r.erro) { mostrar('erro', r.erro); return; }
+    var m = r.matriz, nl = m.length, nc = m[0].length;
+    var aplica = function (modo, cab) {
+      setModal(null);
+      var ed = editorRef.current; if (!ed) return;
+      mudarDados({ blocos: ed.dados.blocos.map(function (b) { return b.id === blocoId && b.tipo === 'tabela' ? tbAplicaColagem(b, m, modo, cab) : b; }) });
+      mostrar('ok', modo === 'substituir' ? 'Tabela substituída.' : nl + (nl === 1 ? ' linha acrescentada.' : ' linhas acrescentadas.'));
+    };
+    setModal({ titulo: 'Colar do Excel / Word', texto: 'Encontrei uma tabela com ' + nl + (nl === 1 ? ' linha' : ' linhas') + ' e ' + nc + (nc === 1 ? ' coluna' : ' colunas') + '. O número de colunas ajusta-se sozinho. O que fazes?', botoes: [
+      { rot: 'Substituir a tabela (1.ª linha = cabeçalhos)', tipo: 'primario', fn: function () { aplica('substituir', true); } },
+      { rot: 'Substituir a tabela (tudo como linhas)', tipo: 'sec', fn: function () { aplica('substituir', false); } },
+      { rot: 'Acrescentar no fim da tabela', tipo: 'sec', fn: function () { aplica('acrescentar', false); } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+
   // Acrescenta imagens à folha aberta: comprime, envia para o Storage e só depois cria o bloco (se falhar, nada fica na folha).
   var adicionarImagens = function (ficheiros) {
     var ed = editorRef.current;
@@ -1465,7 +1590,7 @@ function TabelasApp(props) {
     conteudo = tbH(TbEditor, { modo: editor.modo, dados: editor.dados, orig: editor.orig, nova: editor.nova, guardadoEm: editor.guardadoEm, recuperado: editor.recuperado, larg: larg, ocupado: !!ocupado,
       etiquetas: tbEtiquetas(docs), estadoDoc: rowAtual ? tbEstado(rowAtual) : 'por_imprimir',
       onDados: mudarDados, onRemoverBloco: function (i) { mudarDados({ blocos: tbRemover(editor.dados.blocos, i) }); },
-      onFicheirosImagem: adicionarImagens, onColarImagem: colarImagem, onEditarImagem: editarImagem,
+      onFicheirosImagem: adicionarImagens, onColarImagem: colarImagem, onEditarImagem: editarImagem, onColarTabela: colarTabela,
       onGuardar: function () { guardar(); }, onVoltar: voltarEditor, onImprimir: imprimirEditor, onModelo: guardarComoModelo, onDuplicar: duplicarEditor, onApagar: apagarEditor });
   } else if (ecra === 'impressao') {
     var docsImpr = imprIds.map(function (id) { var r = null; docs.forEach(function (x) { if (x.id === id) r = x; }); return r; }).filter(Boolean).sort(function (a, b) { return a.data_doc < b.data_doc ? -1 : 1; });
