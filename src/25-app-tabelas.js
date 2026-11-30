@@ -1,0 +1,1129 @@
+// ════════════════════════════════════════════════════════════════════════════
+// APP CARVALHO TABELAS — folhas A4 livres (blocos de tabela, texto e, mais tarde, imagem) para imprimir.
+// Só admin (linha de registo em src/10-shell.js; o cartão do menu acrescenta-se no fim deste ficheiro).
+// Tabelas: tabelas_docs e tabelas_modelos (sql/43_tabelas_base.sql). Ano / mês / semana ISO são SEMPRE calculados
+// a partir de data_doc, nunca guardados.
+// Regras: nunca .catch()/.finally() direto numa query do Supabase (tbExec usa .then(a, b) sobre o builder);
+// erros visíveis (console.error '[tabelas]' + aviso no ecrã); se a gravação falhar o ecrã não finge que gravou
+// (o estado local só muda depois de a base confirmar); sem escrita offline em fila; rascunho local enquanto se edita;
+// NADA de base64 na base de dados; componentes e helpers ao nível do módulo; autocomplete="off" em todos os inputs.
+// ════════════════════════════════════════════════════════════════════════════
+
+var TB_ACENTO = '#06B6D4';
+var TB_ACENTO_TXT = '#04222A';
+var TB_DOCS = 'tabelas_docs';
+var TB_MODS = 'tabelas_modelos';
+// A4 a 96 dpi = 793,7 × 1122,5 px. A folha tem de ter MENOS que a página, senão sobra meio pixel e sai uma 2.ª página em branco.
+var TB_PAGE = { vertical: { w: 793, h: 1122 }, horizontal: { w: 1122, h: 793 } };
+var TB_PAD = 38;                       // ~10 mm de margem na folha
+var TB_RASC = 'tabelas_rascunho_';
+var TB_MAX_JSON = 900000;              // a base recusa > 1 000 000 caracteres em blocos
+var TB_MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
+var TB_DIAS = ['domingo', 'segunda-feira', 'terça-feira', 'quarta-feira', 'quinta-feira', 'sexta-feira', 'sábado'];
+var tbH = React.createElement;
+
+// ── erros ──────────────────────────────────────────────────────────────────
+function tbLog(op, err) { console.error('[tabelas] ' + op + ':', err); }
+function tbMsgErro(err) {
+  var m = (err && (err.message || err.msg)) || String(err);
+  var c = err && err.code;
+  return (c ? '[' + c + '] ' : '') + m;
+}
+function tbSemRede(err) {
+  var m = String((err && (err.message || err.msg)) || err || '');
+  return (typeof navigator !== 'undefined' && navigator.onLine === false) || /Failed to fetch|NetworkError|Load failed|fetch failed/i.test(m);
+}
+function tbTextoErro(op, err, escrita) {
+  if (tbSemRede(err)) {
+    return escrita
+      ? 'Sem ligação: NÃO foi guardado (' + op + '). O rascunho ficou neste aparelho; tenta outra vez quando a rede voltar.'
+      : 'Sem ligação: não consegui ' + op + '. Tenta outra vez quando a rede voltar.';
+  }
+  return 'Falhou ao ' + op + ': ' + tbMsgErro(err);
+}
+
+function tbNovoId() {
+  try { if (window.crypto && typeof window.crypto.randomUUID === 'function') return window.crypto.randomUUID(); } catch (e) { /* sem randomUUID: usa o gerador abaixo */ }
+  return 'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, function (c) { var r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16); });
+}
+
+// ── datas (tudo em UTC sobre strings AAAA-MM-DD: sem problemas de fuso nem de hora de verão) ──
+function tbPad(n) { return (n < 10 ? '0' : '') + n; }
+function tbParseData(s) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(s || ''));
+  if (!m) return null;
+  var d = new Date(Date.UTC(+m[1], +m[2] - 1, +m[3]));
+  if (d.getUTCFullYear() !== +m[1] || d.getUTCMonth() !== +m[2] - 1 || d.getUTCDate() !== +m[3]) return null;
+  return d;
+}
+function tbIsoDe(d) { return d.getUTCFullYear() + '-' + tbPad(d.getUTCMonth() + 1) + '-' + tbPad(d.getUTCDate()); }
+function tbDataValida(s) { return !!tbParseData(s); }
+function tbHoje() { var n = new Date(); return n.getFullYear() + '-' + tbPad(n.getMonth() + 1) + '-' + tbPad(n.getDate()); }
+function tbSomaDias(s, n) { var d = tbParseData(s); if (!d) return s; d.setUTCDate(d.getUTCDate() + n); return tbIsoDe(d); }
+function tbDiasEntre(a, b) { var x = tbParseData(a), y = tbParseData(b); return x && y ? Math.round((y.getTime() - x.getTime()) / 86400000) : 0; }
+function tbFmt(s) { return tbDataValida(s) ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' + s.slice(0, 4) : '—'; }
+function tbFmtCurto(s) { return tbDataValida(s) ? s.slice(8, 10) + '.' + s.slice(5, 7) + '.' : '—'; }
+function tbDiaSemana(s) { var d = tbParseData(s); return d ? TB_DIAS[d.getUTCDay()] : ''; }
+function tbFmtHora(iso) { var d = new Date(iso); return isNaN(d.getTime()) ? '' : tbPad(d.getDate()) + '.' + tbPad(d.getMonth() + 1) + '. ' + tbPad(d.getHours()) + ':' + tbPad(d.getMinutes()); }
+// Semana ISO (segunda a domingo). O ANO ISO é o do dia de quinta-feira dessa semana (29/12/2025 → KW 1 de 2026).
+function tbSemanaIso(s) {
+  var d = tbParseData(s);
+  if (!d) return null;
+  var dow = (d.getUTCDay() + 6) % 7;                       // 0 = segunda
+  var qui = new Date(d.getTime()); qui.setUTCDate(qui.getUTCDate() - dow + 3);
+  var ano = qui.getUTCFullYear();
+  var j4 = new Date(Date.UTC(ano, 0, 4));
+  var sem = 1 + Math.round(((qui.getTime() - j4.getTime()) / 86400000 - 3 + ((j4.getUTCDay() + 6) % 7)) / 7);
+  var seg = new Date(d.getTime()); seg.setUTCDate(seg.getUTCDate() - dow);
+  var dom = new Date(seg.getTime()); dom.setUTCDate(dom.getUTCDate() + 6);
+  return { ano: ano, semana: sem, segunda: tbIsoDe(seg), domingo: tbIsoDe(dom), chave: ano + '-' + tbPad(sem) };
+}
+function tbRotuloSemana(w) { return w ? 'KW ' + w.semana + '/' + w.ano + ' · ' + tbFmtCurto(w.segunda) + '–' + tbFmtCurto(w.domingo) : ''; }
+function tbSemAcentos(s) { var t = String(s == null ? '' : s); try { t = t.normalize('NFD').replace(/[̀-ͯ]/g, ''); } catch (e) { /* sem normalize */ } return t.toLowerCase(); }
+
+// ── blocos ─────────────────────────────────────────────────────────────────
+function tbLarg(w) { var n = parseInt(w, 10); return isNaN(n) ? 2 : Math.max(1, Math.min(8, n)); }
+function tbNovaColuna(nome) { return { id: tbNovoId(), n: nome || '', w: 2 }; }
+function tbNovaLinha(ncols) { var c = []; for (var i = 0; i < ncols; i++) c.push(''); return { id: tbNovoId(), c: c }; }
+function tbNovoBlocoTabela() {
+  var cols = [tbNovaColuna('Coluna 1'), tbNovaColuna('Coluna 2'), tbNovaColuna('Coluna 3')];
+  return { id: tbNovoId(), tipo: 'tabela', origem: 'manual', titulo: '', cols: cols, rows: [tbNovaLinha(3), tbNovaLinha(3), tbNovaLinha(3)] };
+}
+function tbNovoBlocoTexto() { return { id: tbNovoId(), tipo: 'texto', origem: 'manual', texto: '', tam: 'm', neg: false }; }
+// Normaliza o que vem da base (ou de um rascunho): nunca rebenta com dados incompletos; tipos desconhecidos mantêm-se.
+function tbNormBlocos(arr) {
+  var out = [];
+  (Array.isArray(arr) ? arr : []).forEach(function (b) {
+    if (!b || typeof b !== 'object') return;
+    if (b.tipo === 'tabela') {
+      var cols = (Array.isArray(b.cols) ? b.cols : []).map(function (c) {
+        return { id: c && c.id ? String(c.id) : tbNovoId(), n: c && c.n != null ? String(c.n) : '', w: tbLarg(c && c.w) };
+      });
+      if (!cols.length) cols = [tbNovaColuna('')];
+      var rows = (Array.isArray(b.rows) ? b.rows : []).map(function (r) {
+        var src = r && Array.isArray(r.c) ? r.c : [], c = [];
+        for (var i = 0; i < cols.length; i++) c.push(src[i] != null ? String(src[i]) : '');
+        return { id: r && r.id ? String(r.id) : tbNovoId(), c: c };
+      });
+      out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'tabela', origem: b.origem || 'manual', titulo: b.titulo ? String(b.titulo) : '', cols: cols, rows: rows });
+    } else if (b.tipo === 'texto') {
+      out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'texto', origem: b.origem || 'manual', texto: b.texto != null ? String(b.texto) : '', tam: (b.tam === 'p' || b.tam === 'g') ? b.tam : 'm', neg: !!b.neg });
+    } else {
+      out.push(Object.assign({}, b, { id: b.id ? String(b.id) : tbNovoId(), origem: b.origem || 'manual' }));
+    }
+  });
+  return out;
+}
+function tbMover(arr, i, d) {
+  var j = i + d;
+  if (i < 0 || j < 0 || i >= arr.length || j >= arr.length) return arr;
+  var c = arr.slice(); var t = c[i]; c[i] = c[j]; c[j] = t; return c;
+}
+function tbSubst(arr, i, novo) { var c = arr.slice(); c[i] = novo; return c; }
+function tbRemover(arr, i) { var c = arr.slice(); c.splice(i, 1); return c; }
+function tbTabAddLinha(b) { return Object.assign({}, b, { rows: b.rows.concat([tbNovaLinha(b.cols.length)]) }); }
+function tbTabRemLinha(b, i) { return Object.assign({}, b, { rows: tbRemover(b.rows, i) }); }
+function tbTabMoverLinha(b, i, d) { return Object.assign({}, b, { rows: tbMover(b.rows, i, d) }); }
+function tbTabAddColuna(b) {
+  return Object.assign({}, b, {
+    cols: b.cols.concat([tbNovaColuna('Coluna ' + (b.cols.length + 1))]),
+    rows: b.rows.map(function (r) { return Object.assign({}, r, { c: r.c.concat(['']) }); })
+  });
+}
+function tbTabRemColuna(b, i) {
+  if (b.cols.length <= 1) return b;
+  return Object.assign({}, b, { cols: tbRemover(b.cols, i), rows: b.rows.map(function (r) { return Object.assign({}, r, { c: tbRemover(r.c, i) }); }) });
+}
+function tbTabMoverColuna(b, i, d) {
+  if (i + d < 0 || i + d >= b.cols.length) return b;
+  return Object.assign({}, b, { cols: tbMover(b.cols, i, d), rows: b.rows.map(function (r) { return Object.assign({}, r, { c: tbMover(r.c, i, d) }); }) });
+}
+function tbTabCab(b, ci, v) { return Object.assign({}, b, { cols: tbSubst(b.cols, ci, Object.assign({}, b.cols[ci], { n: v })) }); }
+function tbTabLarg(b, ci, delta) { return Object.assign({}, b, { cols: tbSubst(b.cols, ci, Object.assign({}, b.cols[ci], { w: tbLarg(b.cols[ci].w + delta) })) }); }
+function tbTabCel(b, ri, ci, v) {
+  var r = b.rows[ri];
+  return Object.assign({}, b, { rows: tbSubst(b.rows, ri, Object.assign({}, r, { c: tbSubst(r.c, ci, v) })) });
+}
+// Cópia com ids novos (duplicar folha, usar modelo). `limpar` esvazia as células das tabelas (modelo sem conteúdo).
+function tbClonaBlocos(blocos, limpar) {
+  return tbNormBlocos(JSON.parse(JSON.stringify(blocos || []))).map(function (b) {
+    var n = Object.assign({}, b, { id: tbNovoId() });
+    if (b.tipo === 'tabela') {
+      n.cols = b.cols.map(function (c) { return Object.assign({}, c, { id: tbNovoId() }); });
+      n.rows = b.rows.map(function (r) { return { id: tbNovoId(), c: r.c.map(function (x) { return limpar ? '' : x; }) }; });
+    }
+    return n;
+  });
+}
+
+// ── folhas e modelos ───────────────────────────────────────────────────────
+// Estado: 'por_imprimir' | 'impresso' | 'alterada' (impressa e o CONTEÚDO mudou depois: titulo, data, orientação ou blocos).
+function tbEstado(doc) {
+  if (!doc || doc.estado_impressao !== 'impresso') return 'por_imprimir';
+  if (doc.impresso_em && doc.conteudo_editado && new Date(doc.conteudo_editado).getTime() > new Date(doc.impresso_em).getTime()) return 'alterada';
+  return 'impresso';
+}
+function tbPorImprimir(doc) { return tbEstado(doc) !== 'impresso'; }
+function tbDadosDoc(row) {
+  return {
+    titulo: row.titulo || '', data_doc: row.data_doc || tbHoje(), orientacao: row.orientacao === 'horizontal' ? 'horizontal' : 'vertical',
+    etiqueta: row.etiqueta || '', imprimir_ate: row.imprimir_ate || '', blocos: tbNormBlocos(row.blocos)
+  };
+}
+function tbDadosModelo(row) { return { nome: row.nome || '', orientacao: row.orientacao === 'horizontal' ? 'horizontal' : 'vertical', blocos: tbNormBlocos(row.blocos) }; }
+function tbNormDados(modo, d) { return modo === 'd' ? tbDadosDoc(d || {}) : tbDadosModelo(d || {}); }
+function tbDadosFolha(row) { return { titulo: row.titulo || '', data_doc: row.data_doc, orientacao: row.orientacao, etiqueta: row.etiqueta || '', blocos: tbNormBlocos(row.blocos) }; }
+function tbCamposDoc(d) {
+  return { titulo: String(d.titulo || '').trim(), data_doc: d.data_doc, orientacao: d.orientacao, etiqueta: String(d.etiqueta || '').trim(), imprimir_ate: d.imprimir_ate || null, blocos: d.blocos };
+}
+function tbCamposModelo(d) { return { nome: String(d.nome || '').trim(), orientacao: d.orientacao, blocos: d.blocos }; }
+function tbValidaBlocos(blocos) {
+  var s = JSON.stringify(blocos || []);
+  if (s.length > TB_MAX_JSON) return 'A folha é demasiado grande. Tira conteúdo ou divide-a em duas folhas.';
+  if (s.indexOf(';base64,') !== -1) return 'Não é permitido guardar imagens embutidas (base64) na folha.';
+  return null;
+}
+function tbValidaDoc(d) {
+  if (String(d.titulo || '').length > 200) return 'O título tem mais de 200 caracteres.';
+  if (!tbDataValida(d.data_doc)) return 'Escolhe uma data válida para a folha.';
+  if (String(d.etiqueta || '').trim().length > 60) return 'A etiqueta tem mais de 60 caracteres.';
+  if (d.imprimir_ate && !tbDataValida(d.imprimir_ate)) return '"Imprimir até" não é uma data válida.';
+  return tbValidaBlocos(d.blocos);
+}
+function tbValidaModelo(d) {
+  var n = String(d.nome || '').trim();
+  if (!n) return 'Escreve o nome do modelo.';
+  if (n.length > 200) return 'O nome tem mais de 200 caracteres.';
+  return tbValidaBlocos(d.blocos);
+}
+function tbOrdemRecente(a, b) { return a.data_doc < b.data_doc ? 1 : a.data_doc > b.data_doc ? -1 : (a.criado < b.criado ? 1 : a.criado > b.criado ? -1 : 0); }
+function tbEtiquetas(docs) {
+  var m = {};
+  docs.forEach(function (d) { if (d.etiqueta) m[d.etiqueta] = true; });
+  return Object.keys(m).sort(function (a, b) { return tbSemAcentos(a) < tbSemAcentos(b) ? -1 : 1; });
+}
+function tbFiltra(docs, texto, etiqueta, soPorImprimir) {
+  var q = tbSemAcentos(String(texto || '').trim());
+  return docs.filter(function (d) {
+    if (q && tbSemAcentos(d.titulo).indexOf(q) === -1) return false;
+    if (etiqueta && d.etiqueta !== etiqueta) return false;
+    if (soPorImprimir && !tbPorImprimir(d)) return false;
+    return true;
+  });
+}
+// Ano → Mês → Semana → folhas, tudo calculado a partir de data_doc. Ano e mês são os de data_doc; a semana mostra o
+// ano ISO (29/12/2025 fica em 2025 › Dezembro › KW 1/2026).
+function tbAgrupar(docs) {
+  var anos = {};
+  docs.slice().sort(tbOrdemRecente).forEach(function (d) {
+    var w = tbSemanaIso(d.data_doc); if (!w) return;
+    var a = d.data_doc.slice(0, 4), m = d.data_doc.slice(5, 7);
+    var A = anos[a] || (anos[a] = { ano: a, meses: {} });
+    var M = A.meses[m] || (A.meses[m] = { mes: m, semanas: {} });
+    var S = M.semanas[w.chave] || (M.semanas[w.chave] = { chave: w.chave, info: w, docs: [] });
+    S.docs.push(d);
+  });
+  return Object.keys(anos).sort().reverse().map(function (a) {
+    var A = anos[a];
+    return { ano: a, meses: Object.keys(A.meses).sort().reverse().map(function (m) {
+      var M = A.meses[m];
+      return { mes: m, semanas: Object.keys(M.semanas).map(function (k) { return M.semanas[k]; }).sort(function (x, y) { return x.info.segunda < y.info.segunda ? 1 : -1; }) };
+    }) };
+  });
+}
+
+// ── rascunhos locais (só neste aparelho; nunca substituem a gravação na base) ──
+function tbRascLer(chave) { try { var s = localStorage.getItem(chave); return s ? JSON.parse(s) : null; } catch (e) { tbLog('ler rascunho', e); return null; } }
+function tbRascGravar(chave, obj) { try { localStorage.setItem(chave, JSON.stringify(obj)); return true; } catch (e) { tbLog('gravar rascunho', e); return false; } }
+function tbRascApagar(chave) { try { localStorage.removeItem(chave); } catch (e) { tbLog('apagar rascunho', e); } }
+function tbRascListar() {
+  var out = [];
+  try {
+    for (var i = 0; i < localStorage.length; i++) {
+      var k = localStorage.key(i);
+      if (k && k.indexOf(TB_RASC) === 0) { var o = tbRascLer(k); if (o && o.dados && o.id) out.push({ chave: k, obj: o }); }
+    }
+  } catch (e) { tbLog('listar rascunhos', e); }
+  return out;
+}
+
+// ── acesso à base (o builder do Supabase só tem .then: tbExec devolve sempre {data} ou {erro}) ──
+function tbExec(op, builder) {
+  return builder.then(function (res) {
+    if (res && res.error) { tbLog(op, res.error); return { erro: res.error, op: op }; }
+    return { data: res ? res.data : null };
+  }).then(null, function (e) { tbLog(op + ' (exceção)', e); return { erro: e, op: op }; });
+}
+function tbCarregar(db, owner) {
+  return Promise.all([
+    tbExec('carregar folhas', db.from(TB_DOCS).select('*').eq('member_id', owner).order('data_doc', { ascending: false }).limit(1000)),
+    tbExec('carregar modelos', db.from(TB_MODS).select('*').eq('member_id', owner).order('nome', { ascending: true }).limit(500))
+  ]);
+}
+function tbInserir(db, tabela, row) {
+  return tbExec('criar', db.from(tabela).insert(row).select('*')).then(function (r) {
+    if (r.erro) return r;
+    if (r.data && r.data.length === 1) return { ok: true, row: r.data[0] };
+    return { erro: { message: 'A base não devolveu a linha criada (0 linhas).' } };
+  });
+}
+// Compare-and-swap: só grava se `editado` ainda for o que este aparelho viu. 0 linhas → verifica se foi apagada ou alterada.
+function tbGuardar(db, tabela, id, base, campos) {
+  return tbExec('guardar', db.from(tabela).update(campos).eq('id', id).eq('editado', base).select('*')).then(function (r) {
+    if (r.erro) return r;
+    if (r.data && r.data.length === 1) return { ok: true, row: r.data[0] };
+    return tbExec('verificar conflito', db.from(tabela).select('*').eq('id', id)).then(function (v) {
+      if (v.erro) return v;
+      return { conflito: true, servidor: (v.data && v.data[0]) || null };
+    });
+  });
+}
+function tbApagar(db, tabela, id) {
+  return tbExec('apagar', db.from(tabela).delete().eq('id', id).select('id')).then(function (r) {
+    if (r.erro) return r;
+    if (r.data && r.data.length === 1) return { ok: true };
+    return { erro: { message: 'A base não apagou nenhuma linha (talvez já tenha sido apagada noutro aparelho).' } };
+  });
+}
+function tbMarcarImpresso(db, ids) {
+  return tbExec('marcar como impresso', db.from(TB_DOCS).update({ estado_impressao: 'impresso', impresso_em: new Date().toISOString() }).in('id', ids).select('*'));
+}
+
+// ── interface: peças base ──────────────────────────────────────────────────
+function tbEscuro() { return T.bg === T_DARK.bg; }
+function tbBorda() { return '2px solid ' + (tbEscuro() ? '#5B5B70' : '#4A3F2E'); }
+function tbEstiloInput() {
+  return { width: '100%', boxSizing: 'border-box', padding: '10px 12px', fontSize: 16, fontFamily: 'inherit', background: T.surface2, color: T.text, border: tbBorda(), borderRadius: 10, outline: 'none' };
+}
+function TbBtn(p) {
+  var tipo = p.tipo || 'sec';
+  var cores = {
+    primario: { background: TB_ACENTO, color: TB_ACENTO_TXT, border: '2px solid ' + TB_ACENTO },
+    perigo: { background: T.red, color: '#fff', border: '2px solid ' + T.red },
+    sec: { background: T.surface2, color: T.text, border: tbBorda() },
+    fantasma: { background: 'transparent', color: T.text, border: '2px solid transparent' }
+  }[tipo];
+  return tbH('button', {
+    type: 'button', onClick: p.onClick, disabled: p.disabled, title: p.title, 'aria-label': p.rot,
+    style: Object.assign({ minHeight: p.pequeno ? 34 : 46, padding: p.pequeno ? '4px 10px' : '8px 16px', borderRadius: 12, fontSize: p.pequeno ? 14 : 16, fontWeight: 800, fontFamily: 'inherit', cursor: p.disabled ? 'not-allowed' : 'pointer', opacity: p.disabled ? 0.45 : 1 }, cores, p.style || {})
+  }, p.children);
+}
+function TbChip(p) {
+  return tbH('span', { style: Object.assign({ display: 'inline-block', padding: '3px 9px', borderRadius: 999, fontSize: 13, fontWeight: 800, background: p.fundo || T.surface2, color: p.cor || T.text, border: p.fundo ? 'none' : tbBorda() }, p.style || {}) }, p.children);
+}
+function TbInput(p) {
+  return tbH('input', {
+    type: p.tipo || 'text', value: p.valor == null ? '' : p.valor, maxLength: p.max, placeholder: p.placeholder || '', autoComplete: 'off', autoCorrect: 'off',
+    list: p.lista, disabled: p.disabled, 'aria-label': p.rot || p.placeholder || '',
+    onChange: function (e) { p.onMudar(e.target.value); }, style: Object.assign(tbEstiloInput(), p.style || {})
+  });
+}
+function TbTextarea(p) {
+  return tbH('textarea', {
+    value: p.valor == null ? '' : p.valor, rows: p.linhas || 4, placeholder: p.placeholder || '', autoComplete: 'off', 'aria-label': p.rot || p.placeholder || '',
+    onChange: function (e) { p.onMudar(e.target.value); }, style: Object.assign(tbEstiloInput(), { resize: 'vertical' }, p.style || {})
+  });
+}
+function TbRotulo(p) { return tbH('label', { style: { display: 'block', fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', letterSpacing: '.04em', marginBottom: 4 } }, p.texto); }
+function TbSeg(p) {
+  return tbH('div', { style: { display: 'flex', gap: 6 } }, p.opcoes.map(function (o) {
+    var ativo = o.v === p.valor;
+    return tbH('button', {
+      key: o.v, type: 'button', onClick: function () { p.onMudar(o.v); }, 'aria-pressed': ativo,
+      style: { flex: 1, minHeight: 44, borderRadius: 10, fontSize: 15, fontWeight: 800, fontFamily: 'inherit', cursor: 'pointer', background: ativo ? TB_ACENTO : T.surface2, color: ativo ? TB_ACENTO_TXT : T.text, border: ativo ? '2px solid ' + TB_ACENTO : tbBorda() }
+    }, o.rot);
+  }));
+}
+function TbEstilos() {
+  return tbH('style', null,
+    '.tb-app input:focus,.tb-app textarea:focus,.tb-app select:focus,.tb-app button:focus-visible{outline:3px solid ' + TB_ACENTO + ' !important;outline-offset:1px}' +
+    '.tb-app *{box-sizing:border-box}' +
+    '@media print{.tb-no-print{display:none !important}}');
+}
+function TbAviso(p) {
+  if (!p.aviso) return null;
+  var erro = p.aviso.tipo === 'erro';
+  var fundo = erro ? T.red : (p.aviso.tipo === 'ok' ? T.green : TB_ACENTO);
+  return tbH('div', { className: 'tb-no-print', role: erro ? 'alert' : 'status', style: { position: 'fixed', top: 8, left: 8, right: 8, zIndex: 2000, background: fundo, color: erro || p.aviso.tipo === 'ok' ? '#fff' : TB_ACENTO_TXT, borderRadius: 12, padding: '12px 14px', fontWeight: 800, fontSize: 15, display: 'flex', gap: 10, alignItems: 'flex-start', boxShadow: '0 6px 24px rgba(0,0,0,.4)', border: '2px solid rgba(255,255,255,.5)' } },
+    tbH('div', { style: { flex: 1, whiteSpace: 'pre-wrap' } }, p.aviso.texto),
+    tbH('button', { type: 'button', onClick: p.onFechar, 'aria-label': 'Fechar aviso', style: { background: 'rgba(0,0,0,.25)', color: 'inherit', border: 'none', borderRadius: 8, fontSize: 18, fontWeight: 900, width: 34, height: 34, cursor: 'pointer' } }, '✕'));
+}
+// Diálogo genérico: campos opcionais (date | text | checkbox) e botões. Os botões recebem os valores.
+function TbDialogo(p) {
+  var _v = React.useState(function () { var o = {}; (p.campos || []).forEach(function (c) { o[c.k] = c.valor == null ? '' : c.valor; }); return o; });
+  var v = _v[0], setV = _v[1];
+  var invalido = (p.campos || []).some(function (c) {
+    if (c.tipo === 'date') return !tbDataValida(v[c.k]);
+    if (c.tipo === 'text' && c.obrigatorio) return !String(v[c.k] || '').trim();
+    return false;
+  });
+  return tbH('div', { className: 'tb-no-print', style: { position: 'fixed', inset: 0, zIndex: 1500, background: 'rgba(0,0,0,.65)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 }, role: 'dialog', 'aria-modal': 'true' },
+    tbH('div', { style: { background: T.surface, color: T.text, width: '100%', maxWidth: 460, borderRadius: 16, border: tbBorda(), padding: 18, maxHeight: '90vh', overflowY: 'auto' } },
+      tbH('div', { style: { fontSize: 20, fontWeight: 900, marginBottom: 8 } }, p.titulo),
+      p.texto ? tbH('div', { style: { fontSize: 16, marginBottom: 12, lineHeight: 1.4 } }, p.texto) : null,
+      (p.campos || []).map(function (c) {
+        return tbH('div', { key: c.k, style: { marginBottom: 12 } },
+          c.tipo === 'checkbox'
+            ? tbH('label', { style: { display: 'flex', gap: 10, alignItems: 'center', fontSize: 16, fontWeight: 700 } },
+              tbH('input', { type: 'checkbox', checked: !!v[c.k], onChange: function (e) { var n = Object.assign({}, v); n[c.k] = e.target.checked; setV(n); }, style: { width: 24, height: 24 } }), c.rot)
+            : tbH('div', null, tbH(TbRotulo, { texto: c.rot }),
+              tbH(TbInput, { tipo: c.tipo === 'date' ? 'date' : 'text', valor: v[c.k], max: c.max, rot: c.rot, onMudar: function (x) { var n = Object.assign({}, v); n[c.k] = x; setV(n); } })));
+      }),
+      tbH('div', { style: { display: 'flex', flexDirection: 'column', gap: 8, marginTop: 6 } }, p.botoes.map(function (b, i) {
+        return tbH(TbBtn, { key: i, tipo: b.tipo || 'sec', disabled: b.exigeValido && invalido, onClick: function () { b.fn(v); } }, b.rot);
+      }))));
+}
+
+// ── a folha A4 (o que se vê, o que se imprime e a miniatura são o mesmo componente) ──
+function TbBlocoFolha(p) {
+  var b = p.bloco;
+  if (b.tipo === 'tabela') {
+    var soma = 0; b.cols.forEach(function (c) { soma += tbLarg(c.w); });
+    var cel = { border: '1px solid #000', padding: '4px 6px', fontSize: 13, lineHeight: 1.3, textAlign: 'left', verticalAlign: 'top', wordBreak: 'break-word', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' };
+    return tbH('div', { style: { marginBottom: 14 } },
+      b.titulo ? tbH('div', { style: { fontWeight: 800, fontSize: 14, marginBottom: 4 } }, b.titulo) : null,
+      tbH('table', { style: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' } },
+        tbH('colgroup', null, b.cols.map(function (c) { return tbH('col', { key: c.id, style: { width: (tbLarg(c.w) / soma * 100) + '%' } }); })),
+        tbH('thead', null, tbH('tr', null, b.cols.map(function (c) { return tbH('th', { key: c.id, style: Object.assign({}, cel, { background: '#E5E7EB', fontWeight: 800 }) }, c.n || ' '); }))),
+        tbH('tbody', null, b.rows.map(function (r) { return tbH('tr', { key: r.id }, r.c.map(function (x, i) { return tbH('td', { key: b.cols[i].id, style: Object.assign({}, cel, { height: 22 }) }, x || ' '); })); }))));
+  }
+  if (b.tipo === 'texto') {
+    return tbH('div', { style: { marginBottom: 14, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontSize: b.tam === 'g' ? 20 : (b.tam === 'p' ? 11 : 14), fontWeight: b.neg ? 800 : 400, lineHeight: 1.35 } }, b.texto);
+  }
+  return tbH('div', { style: { marginBottom: 14, padding: 8, border: '1px dashed #888', color: '#555', fontSize: 12 } }, '[bloco «' + b.tipo + '» ainda não suportado nesta versão]');
+}
+function TbFolha(p) {
+  var d = p.dados;
+  var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  var ref = React.useRef(null);
+  var _e = React.useState(1); var esc = _e[0], setEsc = _e[1];
+  // Se o conteúdo for mais alto que a folha, reduz-se (centrado) para caber numa só página.
+  React.useLayoutEffect(function () {
+    var el = ref.current; if (!el) return;
+    var h = el.offsetHeight, disp = pg.h - 2 * TB_PAD;
+    var s = h > disp ? Math.max(0.2, disp / h) : 1;
+    s = Math.round(s * 1000) / 1000;
+    if (Math.abs(s - esc) > 0.001) setEsc(s);
+  });
+  var w = tbSemanaIso(d.data_doc);
+  return tbH('div', { className: 'tb-folha', style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxSizing: 'border-box', fontFamily: 'Arial, Helvetica, sans-serif', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } },
+    tbH('div', { ref: ref, style: { position: 'absolute', left: TB_PAD, top: TB_PAD, width: pg.w - 2 * TB_PAD, transformOrigin: 'top center', transform: esc < 1 ? 'scale(' + esc + ')' : 'none' } },
+      tbH('div', { style: { borderBottom: '3px solid #000', paddingBottom: 6, marginBottom: 12 } },
+        tbH('div', { style: { fontSize: 24, fontWeight: 900, lineHeight: 1.15, wordBreak: 'break-word' } }, d.titulo || ' '),
+        tbH('div', { style: { fontSize: 13, marginTop: 4, fontWeight: 700 } },
+          w ? tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + ' · KW ' + w.semana + '/' + w.ano : '',
+          d.etiqueta ? '  ·  ' + d.etiqueta : '')),
+      d.blocos.map(function (b) { return tbH(TbBlocoFolha, { key: b.id, bloco: b }); })),
+    esc < 0.999 && !p.semAviso ? tbH('div', { className: 'tb-no-print', style: { position: 'absolute', right: 8, bottom: 8, background: '#B45309', color: '#fff', padding: '4px 8px', fontSize: 12, fontWeight: 800 } }, 'Reduzido a ' + Math.round(esc * 100) + '% para caber numa página') : null);
+}
+// Folha reduzida (pré-visualização / miniatura): cabe numa caixa largura×altura (altura opcional).
+function TbFolhaMini(p) {
+  var pg = TB_PAGE[p.dados.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  var s = p.altura ? Math.min(p.largura / pg.w, p.altura / pg.h) : p.largura / pg.w;
+  var caixaH = p.altura || pg.h * s;
+  return tbH('div', { style: { width: p.largura, height: caixaH, display: 'flex', alignItems: 'center', justifyContent: 'center', background: T.surface2, border: tbBorda(), flexShrink: 0, overflow: 'hidden' } },
+    tbH('div', { style: { width: pg.w * s, height: pg.h * s, position: 'relative', overflow: 'hidden', flexShrink: 0, background: '#fff' } },
+      tbH('div', { style: { position: 'absolute', left: 0, top: 0, width: pg.w, height: pg.h, transform: 'scale(' + s + ')', transformOrigin: '0 0' } },
+        tbH(TbFolha, { dados: p.dados, semAviso: p.semAviso }))));
+}
+
+// ── editores de bloco ──────────────────────────────────────────────────────
+function TbCaixaBloco(p) {
+  return tbH('div', { style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 12, marginBottom: 12 } },
+    tbH('div', { style: { display: 'flex', alignItems: 'center', gap: 6, marginBottom: 10, flexWrap: 'wrap' } },
+      tbH('div', { style: { fontWeight: 900, fontSize: 16, flex: 1, minWidth: 90 } }, p.titulo),
+      tbH(TbBtn, { pequeno: true, rot: 'Subir bloco', disabled: p.primeiro, onClick: function () { p.onMover(-1); } }, '▲'),
+      tbH(TbBtn, { pequeno: true, rot: 'Descer bloco', disabled: p.ultimo, onClick: function () { p.onMover(1); } }, '▼'),
+      tbH(TbBtn, { pequeno: true, tipo: 'perigo', rot: 'Remover bloco', onClick: p.onRemover }, '✕ Remover')),
+    p.children);
+}
+function TbEditorTabela(p) {
+  var b = p.bloco, on = p.onChange;
+  return tbH(TbCaixaBloco, { titulo: '▦ Tabela', primeiro: p.primeiro, ultimo: p.ultimo, onMover: p.onMover, onRemover: p.onRemover },
+    tbH('div', { style: { marginBottom: 10 } }, tbH(TbInput, { valor: b.titulo, max: 120, placeholder: 'Título da tabela (opcional)', onMudar: function (v) { on(Object.assign({}, b, { titulo: v })); } })),
+    tbH('div', { style: { overflowX: 'auto', paddingBottom: 6 } },
+      tbH('table', { style: { borderCollapse: 'separate', borderSpacing: 4 } },
+        tbH('thead', null, tbH('tr', null,
+          tbH('th', { style: { width: 44 } }),
+          b.cols.map(function (c, ci) {
+            return tbH('th', { key: c.id, style: { minWidth: 150, verticalAlign: 'top', textAlign: 'left' } },
+              tbH(TbInput, { valor: c.n, max: 80, rot: 'Cabeçalho da coluna ' + (ci + 1), placeholder: 'Cabeçalho', style: { fontWeight: 800 }, onMudar: function (v) { on(tbTabCab(b, ci, v)); } }),
+              tbH('div', { style: { display: 'flex', gap: 3, marginTop: 4, flexWrap: 'wrap' } },
+                tbH(TbBtn, { pequeno: true, rot: 'Coluna para a esquerda', disabled: ci === 0, onClick: function () { on(tbTabMoverColuna(b, ci, -1)); } }, '◀'),
+                tbH(TbBtn, { pequeno: true, rot: 'Coluna para a direita', disabled: ci === b.cols.length - 1, onClick: function () { on(tbTabMoverColuna(b, ci, 1)); } }, '▶'),
+                tbH(TbBtn, { pequeno: true, rot: 'Estreitar coluna', disabled: c.w <= 1, onClick: function () { on(tbTabLarg(b, ci, -1)); } }, '−'),
+                tbH('span', { title: 'Largura relativa da coluna', style: { alignSelf: 'center', fontWeight: 800, fontSize: 13, minWidth: 22, textAlign: 'center' } }, c.w),
+                tbH(TbBtn, { pequeno: true, rot: 'Alargar coluna', disabled: c.w >= 8, onClick: function () { on(tbTabLarg(b, ci, 1)); } }, '+'),
+                tbH(TbBtn, { pequeno: true, tipo: 'perigo', rot: 'Remover coluna', disabled: b.cols.length <= 1, onClick: function () { on(tbTabRemColuna(b, ci)); } }, '✕')));
+          }))),
+        tbH('tbody', null, b.rows.map(function (r, ri) {
+          return tbH('tr', { key: r.id },
+            tbH('td', { style: { verticalAlign: 'top' } },
+              tbH('div', { style: { display: 'flex', flexDirection: 'column', gap: 3 } },
+                tbH(TbBtn, { pequeno: true, rot: 'Linha para cima', disabled: ri === 0, onClick: function () { on(tbTabMoverLinha(b, ri, -1)); } }, '▲'),
+                tbH(TbBtn, { pequeno: true, rot: 'Linha para baixo', disabled: ri === b.rows.length - 1, onClick: function () { on(tbTabMoverLinha(b, ri, 1)); } }, '▼'),
+                tbH(TbBtn, { pequeno: true, tipo: 'perigo', rot: 'Remover linha', onClick: function () { on(tbTabRemLinha(b, ri)); } }, '✕'))),
+            r.c.map(function (x, ci) {
+              return tbH('td', { key: b.cols[ci].id, style: { verticalAlign: 'top' } },
+                tbH(TbInput, { valor: x, rot: 'Linha ' + (ri + 1) + ', ' + (b.cols[ci].n || 'coluna ' + (ci + 1)), onMudar: function (v) { on(tbTabCel(b, ri, ci, v)); } }));
+            }));
+        })))),
+    tbH('div', { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
+      tbH(TbBtn, { onClick: function () { on(tbTabAddLinha(b)); } }, '+ Linha'),
+      tbH(TbBtn, { onClick: function () { on(tbTabAddColuna(b)); } }, '+ Coluna')));
+}
+function TbEditorTexto(p) {
+  var b = p.bloco, on = p.onChange;
+  return tbH(TbCaixaBloco, { titulo: '¶ Texto', primeiro: p.primeiro, ultimo: p.ultimo, onMover: p.onMover, onRemover: p.onRemover },
+    tbH(TbTextarea, { valor: b.texto, linhas: 4, placeholder: 'Escreve o texto', onMudar: function (v) { on(Object.assign({}, b, { texto: v })); } }),
+    tbH('div', { style: { display: 'flex', gap: 10, marginTop: 8, alignItems: 'center', flexWrap: 'wrap' } },
+      tbH('div', { style: { flex: 1, minWidth: 200 } }, tbH(TbSeg, { valor: b.tam, opcoes: [{ v: 'p', rot: 'Pequeno' }, { v: 'm', rot: 'Normal' }, { v: 'g', rot: 'Grande' }], onMudar: function (v) { on(Object.assign({}, b, { tam: v })); } })),
+      tbH('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 800, fontSize: 15 } },
+        tbH('input', { type: 'checkbox', checked: !!b.neg, onChange: function (e) { on(Object.assign({}, b, { neg: e.target.checked })); }, style: { width: 22, height: 22 } }), 'Negrito')));
+}
+function TbEditorOutro(p) {
+  return tbH(TbCaixaBloco, { titulo: 'Bloco «' + p.bloco.tipo + '»', primeiro: p.primeiro, ultimo: p.ultimo, onMover: p.onMover, onRemover: p.onRemover },
+    tbH('div', { style: { color: T.muted, fontSize: 14 } }, 'Este tipo de bloco ainda não se edita nesta versão. Mantém-se na folha tal como está.'));
+}
+function TbEditorBlocos(p) {
+  var blocos = p.blocos;
+  return tbH('div', null,
+    blocos.map(function (b, i) {
+      var comum = { key: b.id, bloco: b, primeiro: i === 0, ultimo: i === blocos.length - 1,
+        onMover: function (d) { p.onChange(tbMover(blocos, i, d)); }, onRemover: function () { p.onRemover(i); },
+        onChange: function (nb) { p.onChange(tbSubst(blocos, i, nb)); } };
+      return b.tipo === 'tabela' ? tbH(TbEditorTabela, comum) : b.tipo === 'texto' ? tbH(TbEditorTexto, comum) : tbH(TbEditorOutro, comum);
+    }),
+    tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+      tbH(TbBtn, { onClick: function () { p.onChange(blocos.concat([tbNovoBlocoTabela()])); } }, '+ Tabela'),
+      tbH(TbBtn, { onClick: function () { p.onChange(blocos.concat([tbNovoBlocoTexto()])); } }, '+ Texto'),
+      p.extras));
+}
+
+function tbUsaLargura() {
+  var _l = React.useState(typeof window !== 'undefined' ? window.innerWidth : 800);
+  React.useEffect(function () {
+    var f = function () { _l[1](window.innerWidth); };
+    window.addEventListener('resize', f);
+    return function () { window.removeEventListener('resize', f); };
+  }, []);
+  return _l[0];
+}
+
+function TbBarraTopo(p) {
+  return tbH('div', { className: 'tb-no-print', style: { position: 'sticky', top: 0, zIndex: 50, background: T.bg, borderBottom: tbBorda(), padding: '10px 12px', display: 'flex', alignItems: 'center', gap: 10 } },
+    tbH(TbBtn, { onClick: p.onVoltar, rot: 'Voltar' }, '←'),
+    tbH('div', { style: { flex: 1, fontSize: 20, fontWeight: 900, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, p.titulo),
+    p.direita || null);
+}
+
+// ── editor de folha / modelo ───────────────────────────────────────────────
+function TbEditor(p) {
+  var d = p.dados, modo = p.modo, estreito = p.larg < 1000;
+  var _s = React.useState('editar'); var sep = _s[0], setSep = _s[1];
+  var dirty = JSON.stringify(p.dados) !== p.orig;
+  var larguraPrev = estreito ? Math.min(p.larg - 32, 760) : Math.min(560, Math.max(340, p.larg - 640));
+  var dadosPrev = modo === 'd' ? d : { titulo: d.nome, data_doc: '', orientacao: d.orientacao, etiqueta: '', blocos: d.blocos };
+  var estado = p.estadoDoc;
+  var meta = tbH('div', { style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 12, marginBottom: 12 } },
+    modo === 'd'
+      ? tbH('div', null,
+        tbH('div', { style: { marginBottom: 10 } }, tbH(TbRotulo, { texto: 'Título' }), tbH(TbInput, { valor: d.titulo, max: 200, rot: 'Título', placeholder: 'Ex.: Plano da semana', onMudar: function (v) { p.onDados({ titulo: v }); } })),
+        tbH('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 } },
+          tbH('div', { style: { flex: 1, minWidth: 150 } }, tbH(TbRotulo, { texto: 'Data da folha' }), tbH(TbInput, { tipo: 'date', valor: d.data_doc, rot: 'Data da folha', onMudar: function (v) { p.onDados({ data_doc: v }); } })),
+          tbH('div', { style: { flex: 1, minWidth: 150 } }, tbH(TbRotulo, { texto: 'Imprimir até (opcional)' }), tbH(TbInput, { tipo: 'date', valor: d.imprimir_ate, rot: 'Imprimir até', onMudar: function (v) { p.onDados({ imprimir_ate: v }); } }))),
+        tbH('div', { style: { marginBottom: 10 } }, tbH(TbRotulo, { texto: 'Etiqueta' }),
+          tbH(TbInput, { valor: d.etiqueta, max: 60, rot: 'Etiqueta', placeholder: 'Ex.: Trabalho', lista: 'tb-etiquetas', onMudar: function (v) { p.onDados({ etiqueta: v }); } }),
+          tbH('datalist', { id: 'tb-etiquetas' }, p.etiquetas.map(function (e) { return tbH('option', { key: e, value: e }); }))))
+      : tbH('div', { style: { marginBottom: 10 } }, tbH(TbRotulo, { texto: 'Nome do modelo' }), tbH(TbInput, { valor: d.nome, max: 200, rot: 'Nome do modelo', placeholder: 'Ex.: Horário semanal', onMudar: function (v) { p.onDados({ nome: v }); } })),
+    tbH(TbRotulo, { texto: 'Orientação da folha' }),
+    tbH(TbSeg, { valor: d.orientacao, opcoes: [{ v: 'vertical', rot: 'Vertical' }, { v: 'horizontal', rot: 'Horizontal' }], onMudar: function (v) { p.onDados({ orientacao: v }); } }));
+  var acoes = tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } },
+    modo === 'd' ? tbH(TbBtn, { onClick: p.onImprimir }, '🖨 Imprimir') : null,
+    modo === 'd' ? tbH(TbBtn, { onClick: p.onModelo }, '📑 Guardar como modelo') : null,
+    tbH(TbBtn, { disabled: p.nova, onClick: p.onDuplicar, title: p.nova ? 'Guarda primeiro' : '' }, '⧉ Duplicar'),
+    tbH(TbBtn, { tipo: 'perigo', onClick: p.onApagar }, p.nova ? '🗑 Descartar' : '🗑 Apagar'));
+  var form = tbH('div', { style: { flex: 1, minWidth: 0, maxWidth: estreito ? 'none' : 680 } },
+    modo === 'd' && estado === 'alterada' ? tbH('div', { style: { background: T.red, color: '#fff', borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Alterada depois de impressa — volta a contar como por imprimir.') : null,
+    p.recuperado ? tbH('div', { style: { background: TB_ACENTO, color: TB_ACENTO_TXT, borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Rascunho recuperado deste aparelho. Ainda não está guardado na base.') : null,
+    meta, acoes,
+    tbH(TbEditorBlocos, { blocos: d.blocos, onChange: function (b) { p.onDados({ blocos: b }); }, onRemover: p.onRemoverBloco }));
+  var previa = tbH('div', { style: { flexShrink: 0, width: larguraPrev, position: estreito ? 'static' : 'sticky', top: 70, alignSelf: 'flex-start' } },
+    tbH('div', { style: { fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', marginBottom: 6 } }, 'Pré-visualização A4 ' + (d.orientacao === 'horizontal' ? 'horizontal' : 'vertical')),
+    tbH(TbFolhaMini, { dados: dadosPrev, largura: larguraPrev }));
+  return tbH('div', null,
+    tbH(TbBarraTopo, { titulo: modo === 'd' ? (p.nova ? 'Nova folha' : 'Editar folha') : (p.nova ? 'Novo modelo' : 'Editar modelo'), onVoltar: p.onVoltar }),
+    estreito ? tbH('div', { className: 'tb-no-print', style: { padding: '10px 12px 0' } }, tbH(TbSeg, { valor: sep, opcoes: [{ v: 'editar', rot: '✏️ Editar' }, { v: 'previa', rot: '👁 Pré-visualizar' }], onMudar: setSep })) : null,
+    tbH('div', { style: { display: 'flex', gap: 16, padding: 12, alignItems: 'flex-start', justifyContent: 'center', paddingBottom: 110 } },
+      (!estreito || sep === 'editar') ? form : null,
+      (!estreito || sep === 'previa') ? previa : null),
+    tbH('div', { className: 'tb-no-print', style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60, background: T.bg, borderTop: tbBorda(), padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'center' } },
+      tbH('div', { style: { flex: 1, fontSize: 14, fontWeight: 800, color: dirty || p.nova ? T.orange : T.green } },
+        p.nova ? 'Ainda não guardada' : dirty ? 'Alterações por guardar' : (p.guardadoEm ? 'Guardado às ' + tbPad(p.guardadoEm.getHours()) + ':' + tbPad(p.guardadoEm.getMinutes()) : 'Sem alterações')),
+      tbH(TbBtn, { tipo: 'primario', disabled: !(dirty || p.nova) || !!p.ocupado, onClick: p.onGuardar, style: { minWidth: 140 } }, p.ocupado ? 'A guardar…' : '💾 Guardar')));
+}
+
+// ── cartão de folha, listas e ecrãs ────────────────────────────────────────
+function TbEstadoChip(p) {
+  var e = tbEstado(p.doc);
+  if (e === 'impresso') return tbH(TbChip, { fundo: T.green, cor: '#fff' }, '✓ Impresso');
+  if (e === 'alterada') return tbH(TbChip, { fundo: T.red, cor: '#fff' }, 'Alterada depois de impressa');
+  return tbH(TbChip, { fundo: T.orange, cor: '#fff' }, 'Por imprimir');
+}
+function TbCartao(p) {
+  var d = p.doc, w = tbSemanaIso(d.data_doc), a = p.acoes;
+  var atrasada = d.imprimir_ate && tbPorImprimir(d) && d.imprimir_ate < tbHoje();
+  return tbH('div', { 'data-doc': d.id, style: { display: 'flex', gap: 10, background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
+    tbH('label', { style: { display: 'flex', alignItems: 'flex-start', paddingTop: 2 }, title: 'Marcar para a fila de impressão' },
+      tbH('input', { type: 'checkbox', checked: !!p.marcada, onChange: function (e) { p.onMarcar(d.id, e.target.checked); }, 'aria-label': 'Marcar «' + (d.titulo || 'Sem título') + '» para imprimir', style: { width: 26, height: 26 } })),
+    tbH('div', { onClick: function () { a.abrir(d); }, style: { cursor: 'pointer' } }, tbH(TbFolhaMini, { dados: tbDadosFolha(d), largura: 76, altura: 106, semAviso: true })),
+    tbH('div', { style: { flex: 1, minWidth: 0 } },
+      tbH('div', { onClick: function () { a.abrir(d); }, style: { fontSize: 17, fontWeight: 900, cursor: 'pointer', wordBreak: 'break-word' } }, d.titulo || 'Sem título'),
+      tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, margin: '2px 0 6px' } }, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana + '/' + w.ano : '')),
+      tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
+        tbH(TbEstadoChip, { doc: d }),
+        d.etiqueta ? tbH(TbChip, null, '🏷 ' + d.etiqueta) : null,
+        d.imprimir_ate ? tbH(TbChip, atrasada ? { fundo: T.red, cor: '#fff' } : null, (atrasada ? 'Atrasada · ' : '') + 'imprimir até ' + tbFmtCurto(d.imprimir_ate)) : null),
+      tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+        tbH(TbBtn, { pequeno: true, onClick: function () { a.abrir(d); } }, '✏️ Editar'),
+        tbH(TbBtn, { pequeno: true, onClick: function () { a.imprimir([d.id]); } }, '🖨 Imprimir'),
+        tbH(TbBtn, { pequeno: true, onClick: function () { a.duplicar(d); } }, '⧉ Duplicar'),
+        tbH(TbBtn, { pequeno: true, onClick: function () { a.data(d); } }, '📅 Data'),
+        tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { a.apagar(d); } }, '🗑 Apagar'))));
+}
+function TbLista(p) {
+  if (!p.docs.length) return tbH('div', { style: { color: T.muted, fontWeight: 700, padding: '10px 2px' } }, p.vazio || 'Nada aqui.');
+  return tbH('div', null, p.docs.map(function (d) { return tbH(TbCartao, { key: d.id, doc: d, marcada: !!p.sel[d.id], onMarcar: p.onMarcar, acoes: p.acoes }); }));
+}
+function TbSecao(p) { return tbH('div', { style: { margin: '18px 0 8px', fontSize: 14, fontWeight: 900, color: T.muted, textTransform: 'uppercase', letterSpacing: '.05em' } }, p.titulo); }
+
+function TbHome(p) {
+  var porImprimir = p.docs.filter(tbPorImprimir);
+  var semana = tbSemanaIso(tbHoje());
+  var estaSemana = p.docs.filter(function (d) { var w = tbSemanaIso(d.data_doc); return w && w.chave === semana.chave; }).sort(tbOrdemRecente);
+  var recentes = p.docs.slice().sort(function (a, b) { return a.editado < b.editado ? 1 : -1; }).slice(0, 6);
+  return tbH('div', null,
+    tbH(TbBarraTopo, { titulo: '📊 Carvalho Tabelas', onVoltar: p.onSair }),
+    tbH('div', { style: { padding: 12, maxWidth: 760, margin: '0 auto' } },
+      tbH(TbBtn, { tipo: 'primario', onClick: p.onNova, style: { width: '100%', minHeight: 62, fontSize: 20, marginBottom: 10 } }, '＋ Nova folha em branco'),
+      tbH('div', { style: { display: 'flex', gap: 10, flexWrap: 'wrap', marginBottom: 10 } },
+        tbH(TbBtn, { onClick: p.onDeModelo, style: { flex: 1, minWidth: 160 } }, '📑 Novo a partir de modelo'),
+        tbH(TbBtn, { onClick: p.onRepetir, style: { flex: 1, minWidth: 160 } }, '↻ Repetir última')),
+      tbH('button', { type: 'button', onClick: p.onPorImprimir, style: { width: '100%', minHeight: 58, borderRadius: 14, border: '2px solid ' + (porImprimir.length ? T.red : T.green), background: porImprimir.length ? T.red : T.surface, color: porImprimir.length ? '#fff' : T.green, fontSize: 20, fontWeight: 900, fontFamily: 'inherit', cursor: 'pointer', marginBottom: 6 } },
+        porImprimir.length ? '🖨 ' + porImprimir.length + ' por imprimir' : '✓ Nada por imprimir'),
+      p.rascunhos.length ? tbH('div', null, tbH(TbSecao, { titulo: 'Rascunhos por guardar (' + p.rascunhos.length + ')' }),
+        p.rascunhos.map(function (r) {
+          var t = r.obj.modo === 'd' ? (r.obj.dados.titulo || 'Sem título') : ('Modelo: ' + (r.obj.dados.nome || 'sem nome'));
+          return tbH('div', { key: r.chave, style: { display: 'flex', gap: 8, alignItems: 'center', background: T.surface, border: '2px dashed ' + T.orange, borderRadius: 12, padding: 10, marginBottom: 8 } },
+            tbH('div', { style: { flex: 1, minWidth: 0, fontWeight: 800 } }, t, tbH('div', { style: { fontSize: 13, color: T.muted } }, 'guardado neste aparelho às ' + tbFmtHora(r.obj.quando) + (r.obj.nova ? ' · nunca foi guardado na base' : ''))),
+            tbH(TbBtn, { pequeno: true, onClick: function () { p.onAbrirRascunho(r); } }, 'Abrir'),
+            tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { p.onDescartarRascunho(r); } }, 'Descartar'));
+        })) : null,
+      tbH(TbSecao, { titulo: 'Esta semana · ' + tbRotuloSemana(semana) }),
+      tbH(TbLista, { docs: estaSemana, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: 'Ainda não há folhas com data nesta semana.' }),
+      tbH(TbSecao, { titulo: 'Últimas editadas' }),
+      tbH(TbLista, { docs: recentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: 'Ainda não criaste nenhuma folha.' }),
+      tbH('div', { style: { display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' } },
+        tbH(TbBtn, { onClick: p.onArquivo, style: { flex: 1, minWidth: 150 } }, '🗂 Arquivo'),
+        tbH(TbBtn, { onClick: p.onModelos, style: { flex: 1, minWidth: 150 } }, '📑 Modelos'))));
+}
+function TbPorImprimir(p) {
+  var lista = p.docs.filter(tbPorImprimir).sort(function (a, b) { return a.data_doc < b.data_doc ? -1 : 1; });
+  var ids = lista.map(function (d) { return d.id; });
+  return tbH('div', null,
+    tbH(TbBarraTopo, { titulo: 'Por imprimir (' + lista.length + ')', onVoltar: p.onVoltar }),
+    tbH('div', { style: { padding: 12, maxWidth: 760, margin: '0 auto' } },
+      lista.length ? tbH('div', { style: { display: 'flex', gap: 8, marginBottom: 12, flexWrap: 'wrap' } },
+        tbH(TbBtn, { tipo: 'primario', onClick: function () { p.onImprimir(ids); } }, '🖨 Imprimir todas'),
+        tbH(TbBtn, { onClick: function () { p.onMarcarTodas(ids, true); } }, 'Marcar todas'),
+        tbH(TbBtn, { onClick: function () { p.onMarcarTodas(ids, false); } }, 'Desmarcar')) : null,
+      tbH(TbLista, { docs: lista, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: '✓ Não há folhas por imprimir.' })));
+}
+function TbGrupo(p) {
+  return tbH('div', { style: { marginLeft: p.nivel * 10, marginBottom: 8 } },
+    tbH('button', { type: 'button', onClick: p.onAlterna, 'aria-expanded': p.aberto, style: { width: '100%', textAlign: 'left', minHeight: 46, padding: '8px 12px', background: p.nivel === 0 ? TB_ACENTO : T.surface2, color: p.nivel === 0 ? TB_ACENTO_TXT : T.text, border: p.nivel === 0 ? '2px solid ' + TB_ACENTO : tbBorda(), borderRadius: 12, fontSize: p.nivel === 0 ? 20 : 16, fontWeight: 900, fontFamily: 'inherit', cursor: 'pointer' } },
+      (p.aberto ? '▾ ' : '▸ ') + p.rotulo),
+    p.aberto ? tbH('div', { style: { marginTop: 8 } }, p.children) : null);
+}
+function TbArquivo(p) {
+  var _t = React.useState(''); var texto = _t[0], setTexto = _t[1];
+  var _e = React.useState(''); var etq = _e[0], setEtq = _e[1];
+  var _s = React.useState(false); var so = _s[0], setSo = _s[1];
+  var _a = React.useState({}); var abertos = _a[0], setAbertos = _a[1];
+  var filtrado = tbFiltra(p.docs, texto, etq, so);
+  var grupos = tbAgrupar(filtrado);
+  var filtroAtivo = !!(texto.trim() || etq || so);
+  var aberto = function (k, padrao) { return abertos[k] !== undefined ? abertos[k] : (filtroAtivo || padrao); };
+  var alterna = function (k, padrao) { var n = Object.assign({}, abertos); n[k] = !aberto(k, padrao); setAbertos(n); };
+  var etiquetas = tbEtiquetas(p.docs);
+  return tbH('div', null,
+    tbH(TbBarraTopo, { titulo: '🗂 Arquivo', onVoltar: p.onVoltar }),
+    tbH('div', { style: { padding: 12, maxWidth: 760, margin: '0 auto' } },
+      tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 12 } },
+        tbH('div', { style: { flex: 2, minWidth: 200 } }, tbH(TbInput, { valor: texto, rot: 'Pesquisar por título', placeholder: '🔎 Pesquisar por título', onMudar: setTexto })),
+        tbH('select', { value: etq, onChange: function (e) { setEtq(e.target.value); }, 'aria-label': 'Filtrar por etiqueta', style: Object.assign(tbEstiloInput(), { flex: 1, minWidth: 140, width: 'auto' }) },
+          tbH('option', { value: '' }, 'Todas as etiquetas'),
+          etiquetas.map(function (e) { return tbH('option', { key: e, value: e }, e); })),
+        tbH('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 16, minHeight: 46 } },
+          tbH('input', { type: 'checkbox', checked: so, onChange: function (e) { setSo(e.target.checked); }, style: { width: 24, height: 24 } }), 'Só por imprimir')),
+      !grupos.length ? tbH('div', { style: { color: T.muted, fontWeight: 700 } }, p.docs.length ? 'Nenhuma folha corresponde ao filtro.' : 'Ainda não há folhas.') : null,
+      grupos.map(function (A, ai) {
+        var ka = 'a' + A.ano;
+        return tbH(TbGrupo, { key: ka, nivel: 0, rotulo: A.ano, aberto: aberto(ka, ai === 0), onAlterna: function () { alterna(ka, ai === 0); } },
+          A.meses.map(function (M, mi) {
+            var km = 'm' + A.ano + '-' + M.mes;
+            return tbH(TbGrupo, { key: km, nivel: 1, rotulo: TB_MESES[+M.mes - 1], aberto: aberto(km, ai === 0 && mi === 0), onAlterna: function () { alterna(km, ai === 0 && mi === 0); } },
+              M.semanas.map(function (S, si) {
+                var ks = 's' + km + '-' + S.chave;
+                var padrao = ai === 0 && mi === 0 && si === 0;
+                return tbH(TbGrupo, { key: ks, nivel: 2, rotulo: tbRotuloSemana(S.info) + ' (' + S.docs.length + ')', aberto: aberto(ks, padrao), onAlterna: function () { alterna(ks, padrao); } },
+                  tbH(TbLista, { docs: S.docs, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes }));
+              }));
+          }));
+      })));
+}
+function TbModelos(p) {
+  return tbH('div', null,
+    tbH(TbBarraTopo, { titulo: '📑 Modelos', onVoltar: p.onVoltar, direita: tbH(TbBtn, { tipo: 'primario', onClick: p.onNovo }, '＋ Novo') }),
+    tbH('div', { style: { padding: 12, maxWidth: 760, margin: '0 auto' } },
+      tbH('div', { style: { color: T.muted, fontWeight: 700, marginBottom: 10 } }, 'Escolhe «Usar» para criar uma folha nova a partir de um modelo.'),
+      !p.modelos.length ? tbH('div', { style: { color: T.muted, fontWeight: 700 } }, 'Ainda não há modelos. Cria um aqui, ou numa folha com «Guardar como modelo».') : null,
+      p.modelos.map(function (m) {
+        return tbH('div', { key: m.id, style: { display: 'flex', gap: 10, background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
+          tbH(TbFolhaMini, { dados: { titulo: m.nome, data_doc: '', orientacao: m.orientacao, etiqueta: '', blocos: tbNormBlocos(m.blocos) }, largura: 76, altura: 106, semAviso: true }),
+          tbH('div', { style: { flex: 1, minWidth: 0 } },
+            tbH('div', { style: { fontSize: 17, fontWeight: 900, wordBreak: 'break-word' } }, m.nome),
+            tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, marginBottom: 8 } }, m.orientacao === 'horizontal' ? 'A4 horizontal' : 'A4 vertical'),
+            tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+              tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { p.onUsar(m); } }, 'Usar'),
+              tbH(TbBtn, { pequeno: true, onClick: function () { p.onEditar(m); } }, '✏️ Editar'),
+              tbH(TbBtn, { pequeno: true, onClick: function () { p.onDuplicar(m); } }, '⧉ Duplicar'),
+              tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { p.onApagar(m); } }, '🗑 Apagar'))));
+      })));
+}
+function TbBarraSel(p) {
+  if (!p.n) return null;
+  return tbH('div', { className: 'tb-no-print', style: { position: 'fixed', left: 8, right: 8, bottom: 8, zIndex: 70, background: T.surface, border: '2px solid ' + TB_ACENTO, borderRadius: 14, padding: 10, display: 'flex', gap: 8, alignItems: 'center', boxShadow: '0 6px 24px rgba(0,0,0,.4)' } },
+    tbH('div', { style: { flex: 1, fontWeight: 900 } }, p.n + (p.n === 1 ? ' folha marcada' : ' folhas marcadas')),
+    tbH(TbBtn, { tipo: 'primario', onClick: p.onImprimir }, '🖨 Imprimir'),
+    tbH(TbBtn, { onClick: p.onLimpar }, 'Limpar'));
+}
+
+// ── impressão: uma folha por página; a fila agrupa por orientação (um @page por trabalho de impressão) ──
+function TbImpressao(p) {
+  var verticais = p.docs.filter(function (d) { return d.orientacao !== 'horizontal'; });
+  var horizontais = p.docs.filter(function (d) { return d.orientacao === 'horizontal'; });
+  var grupos = [];
+  if (verticais.length) grupos.push({ or: 'vertical', rot: 'Verticais', docs: verticais });
+  if (horizontais.length) grupos.push({ or: 'horizontal', rot: 'Horizontais', docs: horizontais });
+  var _g = React.useState(grupos.length === 1 ? 0 : -1); var gi = _g[0], setGi = _g[1];
+  var _z = React.useState(1); var zoom = _z[0], setZoom = _z[1];
+  var _q = React.useState(false); var perg = _q[0], setPerg = _q[1];
+  var iniciou = React.useRef(false);
+  var g = gi >= 0 && gi < grupos.length ? grupos[gi] : null;
+  var pg = TB_PAGE[g ? g.or : 'vertical'];
+  React.useEffect(function () {
+    var ajusta = function () { setZoom(Math.min(1, (window.innerWidth - 16) / pg.w)); };
+    ajusta();
+    window.addEventListener('resize', ajusta);
+    var depois = function () { if (iniciou.current) { iniciou.current = false; setPerg(true); } };
+    window.addEventListener('afterprint', depois);
+    return function () { window.removeEventListener('resize', ajusta); window.removeEventListener('afterprint', depois); };
+  }, [pg.w]);
+  React.useEffect(function () {
+    var original = document.title;
+    if (g && g.docs.length === 1) document.title = 'Tabelas_' + (g.docs[0].data_doc || '') + '_' + String(g.docs[0].titulo || 'folha').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40);
+    return function () { document.title = original; };
+  }, [gi]);
+  var imprimir = function () { iniciou.current = true; window.print(); };
+  if (!grupos.length) return tbH('div', null, tbH(TbBarraTopo, { titulo: 'Imprimir', onVoltar: p.onFechar }), tbH('div', { style: { padding: 16, fontWeight: 800 } }, 'Não há folhas para imprimir.'));
+  if (!g) {
+    return tbH('div', null,
+      tbH(TbBarraTopo, { titulo: 'Fila de impressão', onVoltar: p.onFechar }),
+      tbH('div', { style: { padding: 12, maxWidth: 560, margin: '0 auto' } },
+        tbH('div', { style: { fontWeight: 700, marginBottom: 12, lineHeight: 1.4 } }, 'A impressora só aceita uma orientação de cada vez. Imprime um grupo, marca-o como impresso, e depois o outro.'),
+        grupos.map(function (x, i) {
+          var feitas = x.docs.every(function (d) { return tbEstado(d) === 'impresso'; });
+          return tbH('div', { key: x.or, 'data-grupo': x.or, style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 12, marginBottom: 10 } },
+            tbH('div', { style: { fontSize: 18, fontWeight: 900, marginBottom: 6 } }, x.rot + ' (' + x.docs.length + ')', feitas ? tbH(TbChip, { fundo: T.green, cor: '#fff', style: { marginLeft: 8 } }, '✓ impressas') : null),
+            tbH('div', { style: { color: T.muted, fontWeight: 700, marginBottom: 8 } }, x.docs.map(function (d) { return d.titulo || 'Sem título'; }).join(' · ')),
+            tbH(TbBtn, { tipo: 'primario', onClick: function () { setGi(i); } }, 'Abrir para imprimir'));
+        })));
+  }
+  var todasImpressas = g.docs.every(function (d) { return tbEstado(d) === 'impresso'; });
+  return tbH('div', { className: 'tb-impr', style: { background: '#94a3b8', minHeight: '100vh' } },
+    tbH('style', null, '@media print{@page{size:A4 ' + (g.or === 'horizontal' ? 'landscape' : 'portrait') + ';margin:0}html,body{margin:0 !important;padding:0 !important;background:#fff !important}.tb-no-print{display:none !important}.tb-impr{background:#fff !important;min-height:0 !important}.tb-folhas{zoom:1 !important;padding:0 !important}.tb-pag{margin:0 !important;box-shadow:none !important;page-break-after:always;break-after:page}.tb-pag:last-child{page-break-after:auto;break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}'),
+    tbH('div', { className: 'tb-no-print', style: { position: 'sticky', top: 0, zIndex: 50, background: '#1e293b', color: '#fff', padding: '10px 12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+      tbH(TbBtn, { rot: 'Voltar', onClick: function () { if (grupos.length > 1) setGi(-1); else p.onFechar(); } }, '←'),
+      tbH('div', { style: { fontWeight: 900, flex: 1, minWidth: 120 } }, 'Imprimir · ' + g.docs.length + (g.docs.length === 1 ? ' folha' : ' folhas') + ' · ' + g.or),
+      tbH(TbBtn, { tipo: 'primario', onClick: imprimir }, '🖨 Imprimir'),
+      tbH(TbBtn, { disabled: todasImpressas, onClick: function () { setPerg(true); } }, todasImpressas ? '✓ Marcadas' : '✓ Marcar como impresso')),
+    tbH('div', { className: 'tb-folhas', style: { zoom: zoom, padding: 8, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 } },
+      g.docs.map(function (d) { return tbH('div', { key: d.id, className: 'tb-pag', style: { width: pg.w, height: pg.h, boxShadow: '0 4px 16px rgba(0,0,0,.4)', flexShrink: 0, overflow: 'hidden' } }, tbH(TbFolha, { dados: tbDadosFolha(d), semAviso: false })); })),
+    perg ? tbH(TbDialogo, { titulo: 'Marcar como impresso?', texto: g.docs.length === 1 ? 'A folha «' + (g.docs[0].titulo || 'Sem título') + '» foi impressa?' : 'Marcar as ' + g.docs.length + ' folhas ' + g.or + 's como impressas?',
+      botoes: [{ rot: 'Sim, marcar como impresso', tipo: 'primario', fn: function () { setPerg(false); p.onMarcar(g.docs.map(function (d) { return d.id; })); } }, { rot: 'Ainda não', tipo: 'sec', fn: function () { setPerg(false); } }] }) : null);
+}
+
+// ── a app ──────────────────────────────────────────────────────────────────
+function TabelasApp(props) {
+  var profile = props.profile, onBack = props.onBack;
+  var db = window.supabaseClient;
+  var owner = (profile && profile.member_id) || 'patricio';
+  var larg = tbUsaLargura();
+  var _d = React.useState([]); var docs = _d[0], setDocs = _d[1];
+  var _m = React.useState([]); var modelos = _m[0], setModelos = _m[1];
+  var _c = React.useState('a-carregar'); var carga = _c[0], setCarga = _c[1];
+  var _ec = React.useState(''); var erroCarga = _ec[0], setErroCarga = _ec[1];
+  var _e = React.useState('home'); var ecra = _e[0], setEcra = _e[1];
+  var _ed = React.useState(null); var editor = _ed[0], setEditor = _ed[1];
+  var _s = React.useState({}); var sel = _s[0], setSel = _s[1];
+  var _a = React.useState(null); var aviso = _a[0], setAviso = _a[1];
+  var _mo = React.useState(null); var modal = _mo[0], setModal = _mo[1];
+  var _oc = React.useState(''); var ocupado = _oc[0], setOcupado = _oc[1];
+  var _ii = React.useState([]); var imprIds = _ii[0], setImprIds = _ii[1];
+  var _io = React.useState('home'); var imprVolta = _io[0], setImprVolta = _io[1];
+  var _rv = React.useState(0); var rascVer = _rv[0], setRascVer = _rv[1];
+  var editorRef = React.useRef(null); editorRef.current = editor;
+  var docsRef = React.useRef(docs); docsRef.current = docs;
+  var cargaRef = React.useRef(carga); cargaRef.current = carga;
+  var ocupadoRef = React.useRef(''); ocupadoRef.current = ocupado;
+  var avisouRasc = React.useRef(false);
+
+  var mostrar = function (tipo, texto) { setAviso({ tipo: tipo, texto: texto }); };
+
+  var carregar = function () {
+    if (!db) { setCarga('erro'); setErroCarga('Sem ligação à base de dados.'); return; }
+    tbCarregar(db, owner).then(function (rs) {
+      var a = rs[0], b = rs[1];
+      if (a.erro || b.erro) {
+        var t = tbTextoErro('carregar as folhas', a.erro || b.erro, false);
+        if (cargaRef.current !== 'ok') { setCarga('erro'); setErroCarga(t); } else { mostrar('erro', t); }
+        return;
+      }
+      setDocs(a.data || []); setModelos(b.data || []); setCarga('ok'); setErroCarga('');
+      if ((a.data || []).length >= 1000) mostrar('info', 'Só estou a mostrar as 1000 folhas mais recentes.');
+    });
+  };
+  React.useEffect(function () { carregar(); }, []);
+  React.useEffect(function () { return window.csAoVoltarRede(function () { carregar(); }); }, []);
+  React.useEffect(function () {
+    if (!aviso || aviso.tipo === 'erro') return;
+    var t = setTimeout(function () { setAviso(null); }, 4500);
+    return function () { clearTimeout(t); };
+  }, [aviso]);
+
+  var chaveRasc = function (modo, id) { return TB_RASC + modo + '_' + id; };
+  // Rascunho local: grava a cada alteração; apaga quando o editor volta a ser igual ao que está guardado.
+  var dadosStr = editor ? JSON.stringify(editor.dados) : '';
+  React.useEffect(function () {
+    if (!editor) return;
+    var chave = chaveRasc(editor.modo, editor.id);
+    if (dadosStr === editor.orig) { tbRascApagar(chave); return; }
+    var ok = tbRascGravar(chave, { v: 1, modo: editor.modo, id: editor.id, nova: editor.nova, base: editor.base, dados: editor.dados, quando: new Date().toISOString() });
+    if (!ok && !avisouRasc.current) { avisouRasc.current = true; mostrar('erro', 'Não consegui guardar o rascunho neste aparelho. Guarda a folha já.'); }
+  }, [dadosStr, editor && editor.orig, editor && editor.id]);
+  var editorSujo = !!editor && dadosStr !== editor.orig;
+  React.useEffect(function () {
+    if (!editorSujo) return;
+    var f = function (e) { e.preventDefault(); e.returnValue = ''; return ''; };
+    window.addEventListener('beforeunload', f);
+    return function () { window.removeEventListener('beforeunload', f); };
+  }, [editorSujo]);
+
+  var trocaNaLista = function (setter, row) {
+    setter(function (prev) {
+      var achou = false;
+      var n = prev.map(function (x) { if (x.id === row.id) { achou = true; return row; } return x; });
+      return achou ? n : [row].concat(n);
+    });
+  };
+  var tiraDaLista = function (setter, id) { setter(function (prev) { return prev.filter(function (x) { return x.id !== id; }); }); };
+
+  var novoEditor = function (modo, id, nova, base, dadosServidor, dadosAtuais, origem, recuperado) {
+    return { modo: modo, id: id, nova: nova, base: base, dados: dadosAtuais, orig: JSON.stringify(dadosServidor), guardadoEm: null, origem: origem || 'home', recuperado: !!recuperado };
+  };
+  var abrirNovaFolha = function (dados, origem) {
+    var d = tbNormDados('d', dados);
+    setEditor(novoEditor('d', tbNovoId(), true, null, d, d, origem)); setEcra('editor');
+  };
+  var abrirNovoModelo = function (dados, origem) {
+    var d = tbNormDados('m', dados);
+    setEditor(novoEditor('m', tbNovoId(), true, null, d, d, origem)); setEcra('editor');
+  };
+  // Abre uma folha ou um modelo existente; se houver rascunho diferente neste aparelho, pergunta.
+  var abrirExistente = function (modo, row, origem) {
+    var servidor = tbNormDados(modo, modo === 'd' ? tbDadosDoc(row) : tbDadosModelo(row));
+    var chave = chaveRasc(modo, row.id), r = tbRascLer(chave);
+    var abre = function (atuais, base, recup) { setModal(null); setEditor(novoEditor(modo, row.id, false, base, servidor, atuais, origem, recup)); setEcra('editor'); };
+    if (r && r.dados && JSON.stringify(tbNormDados(modo, r.dados)) !== JSON.stringify(servidor)) {
+      setModal({ titulo: 'Rascunho por guardar', texto: 'Há um rascunho deste aparelho (' + tbFmtHora(r.quando) + ') com alterações que não foram guardadas.', botoes: [
+        { rot: 'Recuperar o rascunho', tipo: 'primario', fn: function () { abre(tbNormDados(modo, r.dados), r.base || row.editado, true); } },
+        { rot: 'Descartar o rascunho', tipo: 'sec', fn: function () { tbRascApagar(chave); abre(servidor, row.editado, false); } },
+        { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+      return;
+    }
+    if (r) tbRascApagar(chave);
+    abre(servidor, row.editado, false);
+  };
+  var abrirDoc = function (doc, origem) { abrirExistente('d', doc, origem || ecra); };
+  var abrirRascunho = function (r) {
+    var o = r.obj, lista = o.modo === 'd' ? docsRef.current : modelos;
+    var existente = null; lista.forEach(function (x) { if (x.id === o.id) existente = x; });
+    var dados = tbNormDados(o.modo, o.dados);
+    if (existente) { setEditor(novoEditor(o.modo, o.id, false, o.base || existente.editado, tbNormDados(o.modo, o.modo === 'd' ? tbDadosDoc(existente) : tbDadosModelo(existente)), dados, 'home', true)); }
+    else { setEditor(novoEditor(o.modo, o.id, true, null, dados, dados, 'home', true)); setEditor(function (e) { return Object.assign({}, e, { orig: '' }); }); }
+    setEcra('editor');
+  };
+  var descartarRascunho = function (r) {
+    setModal({ titulo: 'Descartar rascunho?', texto: 'O rascunho guardado neste aparelho vai ser apagado. Não dá para desfazer.', botoes: [
+      { rot: 'Descartar', tipo: 'perigo', fn: function () { tbRascApagar(r.chave); setModal(null); setRascVer(function (n) { return n + 1; }); } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+
+  var mudarDados = function (patch) {
+    setEditor(function (prev) { return prev ? Object.assign({}, prev, { dados: Object.assign({}, prev.dados, patch) }) : prev; });
+  };
+  var fecharEditor = function () {
+    var o = (editorRef.current && editorRef.current.origem) || 'home';
+    setEditor(null); setEcra(o === 'editor' || o === 'impressao' ? 'home' : o); setRascVer(function (n) { return n + 1; });
+  };
+
+  var conflitoNoGuardar = function (ed, servidor) {
+    var recarregaDoServidor = function () {
+      setModal(null);
+      var s = tbNormDados(ed.modo, ed.modo === 'd' ? tbDadosDoc(servidor) : tbDadosModelo(servidor));
+      trocaNaLista(ed.modo === 'd' ? setDocs : setModelos, servidor);
+      setEditor(function (prev) { return prev && prev.id === ed.id ? Object.assign({}, prev, { dados: s, orig: JSON.stringify(s), base: servidor.editado, recuperado: false }) : prev; });
+    };
+    if (!servidor) {
+      setModal({ titulo: 'Apagada noutro aparelho', texto: 'Esta ' + (ed.modo === 'd' ? 'folha' : 'modelo') + ' foi apagada noutro aparelho. O que fazes ao que tens aqui?', botoes: [
+        { rot: 'Guardar como nova', tipo: 'primario', fn: function () { setModal(null); guardar({ comoNova: true }); } },
+        { rot: 'Descartar o que tenho aqui', tipo: 'perigo', fn: function () { setModal(null); tbRascApagar(chaveRasc(ed.modo, ed.id)); tiraDaLista(ed.modo === 'd' ? setDocs : setModelos, ed.id); fecharEditor(); } },
+        { rot: 'Continuar a editar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+      return;
+    }
+    setModal({ titulo: 'Alterada noutro aparelho', texto: 'Esta ' + (ed.modo === 'd' ? 'folha' : 'modelo') + ' foi alterada noutro aparelho (' + tbFmtHora(servidor.editado) + ') depois de a abrires. Não gravei, para não apagar esse trabalho.', botoes: [
+      { rot: 'Usar a versão do outro aparelho', tipo: 'primario', fn: recarregaDoServidor },
+      { rot: 'Guardar a minha por cima', tipo: 'perigo', fn: function () { setModal(null); guardar({ base: servidor.editado }); } },
+      { rot: 'Continuar a editar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+
+  // Guarda o editor. Só depois de a base confirmar é que o ecrã passa a "guardado".
+  var guardar = function (opcoes) {
+    opcoes = opcoes || {};
+    var ed = editorRef.current;
+    if (!ed) return Promise.resolve(false);
+    if (ocupadoRef.current) return Promise.resolve(false);
+    var erroVal = ed.modo === 'd' ? tbValidaDoc(ed.dados) : tbValidaModelo(ed.dados);
+    if (erroVal) { mostrar('erro', erroVal); return Promise.resolve(false); }
+    if (!db) { mostrar('erro', 'Sem ligação à base de dados: NÃO foi guardado.'); return Promise.resolve(false); }
+    var tabela = ed.modo === 'd' ? TB_DOCS : TB_MODS;
+    var campos = ed.modo === 'd' ? tbCamposDoc(ed.dados) : tbCamposModelo(ed.dados);
+    var dadosGuardados = ed.dados;
+    var p;
+    if (ed.nova || opcoes.comoNova) p = tbInserir(db, tabela, Object.assign({ id: ed.id, member_id: owner }, campos));
+    else p = tbGuardar(db, tabela, ed.id, opcoes.base || ed.base, campos);
+    setOcupado('A guardar…');
+    return p.then(function (r) {
+      setOcupado('');
+      if (r.erro) { mostrar('erro', tbTextoErro('guardar', r.erro, true)); return false; }
+      if (r.conflito) { conflitoNoGuardar(ed, r.servidor); return false; }
+      var row = r.row;
+      trocaNaLista(ed.modo === 'd' ? setDocs : setModelos, row);
+      setEditor(function (prev) { return prev && prev.id === ed.id ? Object.assign({}, prev, { nova: false, base: row.editado, orig: JSON.stringify(dadosGuardados), guardadoEm: new Date(), recuperado: false }) : prev; });
+      return true;
+    });
+  };
+  var voltarEditor = function () {
+    var ed = editorRef.current; if (!ed) return;
+    if (JSON.stringify(ed.dados) === ed.orig) { fecharEditor(); return; }
+    setModal({ titulo: 'Alterações por guardar', texto: 'Se saíres sem guardar, o rascunho fica só neste aparelho (aparece no ecrã inicial).', botoes: [
+      { rot: 'Guardar e sair', tipo: 'primario', fn: function () { setModal(null); guardar().then(function (ok) { if (ok) fecharEditor(); }); } },
+      { rot: 'Sair sem guardar', tipo: 'sec', fn: function () { setModal(null); fecharEditor(); } },
+      { rot: 'Continuar a editar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+
+  var apagarItem = function (modo, row, depois) {
+    var nome = modo === 'd' ? (row.titulo || 'Sem título') : row.nome;
+    var tabela = modo === 'd' ? TB_DOCS : TB_MODS;
+    setModal({ titulo: modo === 'd' ? 'Apagar folha?' : 'Apagar modelo?', texto: '«' + nome + '»' + (modo === 'd' ? ' de ' + tbFmt(row.data_doc) : '') + ' vai ser apagado. Não dá para desfazer.', botoes: [
+      { rot: 'Apagar', tipo: 'perigo', fn: function () {
+        setModal(null); setOcupado('A apagar…');
+        tbApagar(db, tabela, row.id).then(function (r) {
+          setOcupado('');
+          if (r.erro) { mostrar('erro', tbTextoErro('apagar', r.erro, true)); carregar(); return; }
+          tiraDaLista(modo === 'd' ? setDocs : setModelos, row.id);
+          tbRascApagar(chaveRasc(modo, row.id));
+          setSel(function (s) { var n = Object.assign({}, s); delete n[row.id]; return n; });
+          mostrar('ok', 'Apagado.');
+          if (depois) depois();
+        });
+      } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+  var apagarEditor = function () {
+    var ed = editorRef.current; if (!ed) return;
+    if (ed.nova) {
+      setModal({ titulo: 'Descartar?', texto: 'Esta ' + (ed.modo === 'd' ? 'folha' : 'modelo') + ' ainda não foi guardada. O rascunho deste aparelho vai ser apagado.', botoes: [
+        { rot: 'Descartar', tipo: 'perigo', fn: function () { setModal(null); tbRascApagar(chaveRasc(ed.modo, ed.id)); setEditor(function (e) { return e ? Object.assign({}, e, { orig: JSON.stringify(e.dados) }) : e; }); fecharEditor(); } },
+        { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+      return;
+    }
+    var lista = ed.modo === 'd' ? docsRef.current : modelos, row = null;
+    lista.forEach(function (x) { if (x.id === ed.id) row = x; });
+    if (!row) { mostrar('erro', 'Não encontrei o registo na lista. Recarrega a app.'); return; }
+    apagarItem(ed.modo, row, fecharEditor);
+  };
+
+  var duplicarDoc = function (doc) {
+    var nova = tbSomaDias(doc.data_doc, 7);
+    setModal({ titulo: 'Duplicar folha', texto: '«' + (doc.titulo || 'Sem título') + '» — escolhe a data da cópia (por omissão, uma semana depois).', campos: [{ k: 'data', rot: 'Data da cópia', tipo: 'date', valor: nova }], botoes: [
+      { rot: 'Duplicar', tipo: 'primario', exigeValido: true, fn: function (v) {
+        setModal(null); setOcupado('A duplicar…');
+        var delta = doc.imprimir_ate ? tbDiasEntre(doc.data_doc, v.data) : 0;
+        var row = { member_id: owner, titulo: doc.titulo, data_doc: v.data, orientacao: doc.orientacao, etiqueta: doc.etiqueta, imprimir_ate: doc.imprimir_ate ? tbSomaDias(doc.imprimir_ate, delta) : null, blocos: tbClonaBlocos(doc.blocos, false) };
+        tbInserir(db, TB_DOCS, row).then(function (r) {
+          setOcupado('');
+          if (r.erro) { mostrar('erro', tbTextoErro('duplicar', r.erro, true)); return; }
+          trocaNaLista(setDocs, r.row); mostrar('ok', 'Duplicada para ' + tbFmt(v.data) + '.');
+        });
+      } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+  var duplicarModelo = function (m) {
+    setOcupado('A duplicar…');
+    tbInserir(db, TB_MODS, { member_id: owner, nome: (m.nome + ' (cópia)').slice(0, 200), orientacao: m.orientacao, blocos: tbClonaBlocos(m.blocos, false) }).then(function (r) {
+      setOcupado('');
+      if (r.erro) { mostrar('erro', tbTextoErro('duplicar o modelo', r.erro, true)); return; }
+      trocaNaLista(setModelos, r.row); mostrar('ok', 'Modelo duplicado.');
+    });
+  };
+  var duplicarEditor = function () {
+    var ed = editorRef.current; if (!ed || ed.nova) return;
+    var lista = ed.modo === 'd' ? docsRef.current : modelos, row = null;
+    lista.forEach(function (x) { if (x.id === ed.id) row = x; });
+    if (!row) return;
+    if (JSON.stringify(ed.dados) !== ed.orig) { mostrar('erro', 'Guarda primeiro as alterações; a cópia é feita a partir do que está guardado.'); return; }
+    if (ed.modo === 'd') duplicarDoc(row); else duplicarModelo(row);
+  };
+  var mudarData = function (doc) {
+    setModal({ titulo: 'Mudar data', texto: '«' + (doc.titulo || 'Sem título') + '» está em ' + tbFmt(doc.data_doc) + '. A folha muda de semana se a data mudar de semana.', campos: [{ k: 'data', rot: 'Nova data', tipo: 'date', valor: doc.data_doc }], botoes: [
+      { rot: 'Mudar data', tipo: 'primario', exigeValido: true, fn: function (v) {
+        setModal(null);
+        if (v.data === doc.data_doc) return;
+        setOcupado('A guardar…');
+        tbGuardar(db, TB_DOCS, doc.id, doc.editado, { data_doc: v.data }).then(function (r) {
+          setOcupado('');
+          if (r.erro) { mostrar('erro', tbTextoErro('mudar a data', r.erro, true)); return; }
+          if (r.conflito) { mostrar('erro', 'Esta folha foi alterada (ou apagada) noutro aparelho. Recarreguei a lista; repete a mudança.'); carregar(); return; }
+          trocaNaLista(setDocs, r.row); mostrar('ok', 'Data mudada para ' + tbFmt(v.data) + '.');
+        });
+      } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+  var guardarComoModelo = function () {
+    var ed = editorRef.current; if (!ed || ed.modo !== 'd') return;
+    var erroB = tbValidaBlocos(ed.dados.blocos); if (erroB) { mostrar('erro', erroB); return; }
+    setModal({ titulo: 'Guardar como modelo', campos: [{ k: 'nome', rot: 'Nome do modelo', tipo: 'text', valor: ed.dados.titulo || '', max: 200, obrigatorio: true }, { k: 'manter', rot: 'Manter o conteúdo das linhas', tipo: 'checkbox', valor: false }], botoes: [
+      { rot: 'Guardar modelo', tipo: 'primario', exigeValido: true, fn: function (v) {
+        setModal(null); setOcupado('A guardar o modelo…');
+        tbInserir(db, TB_MODS, { member_id: owner, nome: String(v.nome).trim().slice(0, 200), orientacao: ed.dados.orientacao, blocos: tbClonaBlocos(ed.dados.blocos, !v.manter) }).then(function (r) {
+          setOcupado('');
+          if (r.erro) { mostrar('erro', tbTextoErro('guardar o modelo', r.erro, true)); return; }
+          trocaNaLista(setModelos, r.row); mostrar('ok', 'Modelo «' + r.row.nome + '» guardado.');
+        });
+      } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+  var usarModelo = function (m) {
+    abrirNovaFolha({ titulo: '', data_doc: tbHoje(), orientacao: m.orientacao, etiqueta: '', imprimir_ate: '', blocos: tbClonaBlocos(m.blocos, false) }, 'modelos');
+  };
+  var repetirUltima = function () {
+    var ultima = docsRef.current.slice().sort(tbOrdemRecente)[0];
+    if (!ultima) { mostrar('info', 'Ainda não há nenhuma folha para repetir.'); return; }
+    abrirNovaFolha({ titulo: ultima.titulo, data_doc: tbSomaDias(ultima.data_doc, 7), orientacao: ultima.orientacao, etiqueta: ultima.etiqueta, imprimir_ate: ultima.imprimir_ate ? tbSomaDias(ultima.imprimir_ate, 7) : '', blocos: tbClonaBlocos(ultima.blocos, false) }, 'home');
+  };
+
+  var marcar = function (id, v) { setSel(function (s) { var n = Object.assign({}, s); if (v) n[id] = true; else delete n[id]; return n; }); };
+  var marcarTodas = function (ids, v) { setSel(function (s) { var n = Object.assign({}, s); ids.forEach(function (i) { if (v) n[i] = true; else delete n[i]; }); return n; }); };
+  var abrirImpressao = function (ids, volta) { setImprIds(ids); setImprVolta(volta || ecra); setEcra('impressao'); };
+  var imprimirEditor = function () {
+    var ed = editorRef.current; if (!ed || ed.modo !== 'd') return;
+    var sujo = JSON.stringify(ed.dados) !== ed.orig;
+    if (ed.nova || sujo) { guardar().then(function (ok) { if (ok) abrirImpressao([ed.id], 'editor'); }); }
+    else abrirImpressao([ed.id], 'editor');
+  };
+  var marcarImpresso = function (ids) {
+    setOcupado('A marcar como impresso…');
+    return tbMarcarImpresso(db, ids).then(function (r) {
+      setOcupado('');
+      if (r.erro) { mostrar('erro', tbTextoErro('marcar como impresso', r.erro, true)); return false; }
+      var rows = r.data || [], mapa = {}; rows.forEach(function (x) { mapa[x.id] = x; });
+      setDocs(function (prev) { return prev.map(function (x) { return mapa[x.id] || x; }); });
+      if (rows.length < ids.length) { mostrar('erro', 'Só consegui marcar ' + rows.length + ' de ' + ids.length + ' folhas. Recarreguei a lista.'); carregar(); return false; }
+      setSel(function (s) { var n = Object.assign({}, s); ids.forEach(function (i) { delete n[i]; }); return n; });
+      mostrar('ok', rows.length === 1 ? 'Marcada como impressa.' : rows.length + ' folhas marcadas como impressas.');
+      return true;
+    });
+  };
+  var sairApp = function () {
+    var n = docsRef.current.filter(tbPorImprimir).length;
+    if (!n) { onBack(); return; }
+    setModal({ titulo: 'Folhas por imprimir', texto: 'Tens ' + n + (n === 1 ? ' folha' : ' folhas') + ' por imprimir.', botoes: [
+      { rot: 'Ver por imprimir', tipo: 'primario', fn: function () { setModal(null); setEcra('porimprimir'); } },
+      { rot: 'Sair mesmo assim', tipo: 'sec', fn: function () { setModal(null); onBack(); } },
+      { rot: 'Ficar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+
+  var acoes = { abrir: function (d) { abrirDoc(d, ecra); }, imprimir: function (ids) { abrirImpressao(ids, ecra); }, duplicar: duplicarDoc, data: mudarData, apagar: function (d) { apagarItem('d', d, null); } };
+  var nSel = Object.keys(sel).length;
+  var selDocs = Object.keys(sel).filter(function (id) { return docs.some(function (d) { return d.id === id; }); });
+
+  var conteudo;
+  if (carga === 'a-carregar') {
+    conteudo = tbH('div', { style: { padding: 24, fontWeight: 800, fontSize: 18 } }, 'A carregar…');
+  } else if (carga === 'erro') {
+    conteudo = tbH('div', null, tbH(TbBarraTopo, { titulo: '📊 Carvalho Tabelas', onVoltar: onBack }),
+      tbH('div', { style: { padding: 16, maxWidth: 560, margin: '0 auto' } },
+        tbH('div', { role: 'alert', style: { background: T.red, color: '#fff', borderRadius: 12, padding: 14, fontWeight: 800, marginBottom: 12 } }, erroCarga),
+        tbH(TbBtn, { tipo: 'primario', onClick: function () { setCarga('a-carregar'); carregar(); } }, 'Tentar de novo')));
+  } else if (ecra === 'editor' && editor) {
+    var rowAtual = null; docs.forEach(function (x) { if (editor && x.id === editor.id) rowAtual = x; });
+    conteudo = tbH(TbEditor, { modo: editor.modo, dados: editor.dados, orig: editor.orig, nova: editor.nova, guardadoEm: editor.guardadoEm, recuperado: editor.recuperado, larg: larg, ocupado: !!ocupado,
+      etiquetas: tbEtiquetas(docs), estadoDoc: rowAtual ? tbEstado(rowAtual) : 'por_imprimir',
+      onDados: mudarDados, onRemoverBloco: function (i) { mudarDados({ blocos: tbRemover(editor.dados.blocos, i) }); },
+      onGuardar: function () { guardar(); }, onVoltar: voltarEditor, onImprimir: imprimirEditor, onModelo: guardarComoModelo, onDuplicar: duplicarEditor, onApagar: apagarEditor });
+  } else if (ecra === 'impressao') {
+    var docsImpr = imprIds.map(function (id) { var r = null; docs.forEach(function (x) { if (x.id === id) r = x; }); return r; }).filter(Boolean).sort(function (a, b) { return a.data_doc < b.data_doc ? -1 : 1; });
+    conteudo = tbH(TbImpressao, { docs: docsImpr, onFechar: function () { setEcra(imprVolta === 'impressao' ? 'home' : imprVolta); }, onMarcar: marcarImpresso });
+  } else if (ecra === 'arquivo') {
+    conteudo = tbH(TbArquivo, { docs: docs, sel: sel, onMarcar: marcar, acoes: acoes, onVoltar: function () { setEcra('home'); } });
+  } else if (ecra === 'porimprimir') {
+    conteudo = tbH(TbPorImprimir, { docs: docs, sel: sel, onMarcar: marcar, onMarcarTodas: marcarTodas, acoes: acoes, onImprimir: function (ids) { abrirImpressao(ids, 'porimprimir'); }, onVoltar: function () { setEcra('home'); } });
+  } else if (ecra === 'modelos') {
+    conteudo = tbH(TbModelos, { modelos: modelos, onVoltar: function () { setEcra('home'); }, onNovo: function () { abrirNovoModelo({ nome: '', orientacao: 'vertical', blocos: [tbNovoBlocoTabela()] }, 'modelos'); },
+      onUsar: usarModelo, onEditar: function (m) { abrirExistente('m', m, 'modelos'); }, onDuplicar: duplicarModelo, onApagar: function (m) { apagarItem('m', m, null); } });
+  } else {
+    var rascunhos = tbRascListar().sort(function (a, b) { return a.obj.quando < b.obj.quando ? 1 : -1; });
+    conteudo = tbH(TbHome, { docs: docs, sel: sel, onMarcar: marcar, acoes: acoes, rascunhos: rascunhos, onAbrirRascunho: abrirRascunho, onDescartarRascunho: descartarRascunho,
+      onNova: function () { abrirNovaFolha({ titulo: '', data_doc: tbHoje(), orientacao: 'vertical', etiqueta: '', imprimir_ate: '', blocos: [tbNovoBlocoTabela()] }, 'home'); },
+      onDeModelo: function () { setEcra('modelos'); }, onRepetir: repetirUltima, onPorImprimir: function () { setEcra('porimprimir'); },
+      onArquivo: function () { setEcra('arquivo'); }, onModelos: function () { setEcra('modelos'); }, onSair: sairApp });
+  }
+  var mostraBarraSel = nSel > 0 && (ecra === 'home' || ecra === 'arquivo' || ecra === 'porimprimir') && carga === 'ok';
+
+  return tbH('div', { className: 'tb-app', style: Object.assign({}, wrap, { paddingBottom: mostraBarraSel ? 90 : 0 }) },
+    tbH(TbEstilos, null),
+    tbH(TbAviso, { aviso: aviso, onFechar: function () { setAviso(null); } }),
+    ocupado ? tbH('div', { className: 'tb-no-print', style: { position: 'fixed', top: 0, left: 0, right: 0, zIndex: 1900, background: TB_ACENTO, color: TB_ACENTO_TXT, textAlign: 'center', fontWeight: 900, padding: 6 } }, ocupado) : null,
+    conteudo,
+    mostraBarraSel ? tbH(TbBarraSel, { n: selDocs.length, onImprimir: function () { abrirImpressao(selDocs, ecra); }, onLimpar: function () { setSel({}); } }) : null,
+    modal ? tbH(TbDialogo, { key: modal.titulo + (modal.texto || ''), titulo: modal.titulo, texto: modal.texto, campos: modal.campos, botoes: modal.botoes }) : null);
+}
+
+// Cartão no menu (só admin): acrescenta-se aqui para não mexer no src/02-theme.js. O render fica em src/10-shell.js.
+(function () {
+  if (typeof APPS_DATA !== 'undefined' && Array.isArray(APPS_DATA) && !APPS_DATA.some(function (a) { return a.id === 'tabelas'; })) {
+    APPS_DATA.push({ id: 'tabelas', emoji: '📊', name: 'Carvalho Tabelas', desc: 'Folhas A4 de tabelas para imprimir', badge: null, color: TB_ACENTO, adminOnly: true });
+  }
+})();
