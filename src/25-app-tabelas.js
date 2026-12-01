@@ -2919,7 +2919,7 @@ function TbPaginasRico(p) {
 function TbFolhaRico(p) {
   var d = p.dados, b = tbBlocoRico(d.blocos), urls = React.useContext(TbUrlsCtx);
   var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
-  var vista = React.useMemo(function () { return b ? tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true }) : ''; }, [b && b.html, urls, p.semImagens]);
+  var vista = React.useMemo(function () { return b ? tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true, semImagens: !!p.semImagens }) : ''; }, [b && b.html, urls, p.semImagens]);
   return tbH('div', { className: 'tb-folha', style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxSizing: 'border-box', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } },
     b && b.cab ? tbH('div', { style: { position: 'absolute', left: TB_PAD, top: TB_PAD - 4, fontSize: 11, color: '#444', fontFamily: 'Arial, Helvetica, sans-serif' } }, b.cab) : null,
     tbH('div', { style: { position: 'absolute', left: TB_PAD, top: TB_PAD + (b && b.cab ? 24 : 0), width: pg.w - 2 * TB_PAD, bottom: TB_PAD, overflow: 'hidden' } },
@@ -3192,7 +3192,7 @@ function TbBlocoFolha(p) {
     if (!colG.length) colG.push(0);
     return tbH('div', { style: { marginBottom: 14, overflow: 'hidden' } }, tbH(TbGrelhaEstatica, { b: b, calc: calcG, linhas: linG, colunas: colG }));
   }
-  if (b.tipo === 'rico') return tbH('div', { className: 'tb-rico-c', dangerouslySetInnerHTML: { __html: tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true }) } });
+  if (b.tipo === 'rico') return tbH('div', { className: 'tb-rico-c', dangerouslySetInnerHTML: { __html: tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true, semImagens: !!p.semImagens }) } });
   if (b.tipo === 'imagem') {
     var url = urls[b.path];
     var estilo = { display: 'block', width: tbLargImg(b.larg) + '%', aspectRatio: (b.w && b.h) ? b.w + ' / ' + b.h : '4 / 3', margin: b.centrar ? '0 auto' : 0, background: '#EEE' };
