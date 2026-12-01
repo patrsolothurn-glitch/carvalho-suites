@@ -3766,7 +3766,7 @@ function TbEditorCalculo(p) {
       tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: ajustarA4, title: 'Largura pelo conteúdo, folha toda e a maior letra que cabe' }, '↔ Ajustar à A4'),
       tbH(TbBtn, { pequeno: true, onClick: larguraAuto, title: 'Ajusta a largura de cada coluna ao que lá está' }, 'Largura pelo conteúdo')),
     tbH('div', { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 } },
-      tbH('span', { style: { fontWeight: 800 } }, 'Letra impressa ≈ ' + ptC + ' pt' + (b.escMan > 0 ? '' : ' (automática)')),
+      tbH('span', { style: { fontWeight: 800 } }, 'Letra impressa ≈ ' + ptC + ' pt' + (b.escMan > 0 ? '' : ' (auto)')),
       tbH(TbBtn, { pequeno: true, rot: 'Letra mais pequena', onClick: function () { mudaEsc(0.9); } }, 'A−'), tbH(TbBtn, { pequeno: true, rot: 'Letra maior', onClick: function () { mudaEsc(1.1); } }, 'A+'),
       b.escMan > 0 ? tbH(TbBtn, { pequeno: true, onClick: function () { mudaGrelha(Object.assign({}, b, { escMan: 0 })); } }, 'Automática') : null),
     ptC < 7 ? tbH('div', { role: 'status', style: { background: '#FDE047', color: '#1a1a1a', border: '2px solid #CA8A04', borderRadius: 10, padding: '6px 10px', fontWeight: 800, marginBottom: 6 } }, 'Letra pequena (' + ptC + ' pt): custa a ler. Oculta colunas' + (d.orientacao !== 'horizontal' ? ' ou muda para horizontal.' : '.')) : null,
