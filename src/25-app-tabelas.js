@@ -16,6 +16,7 @@ var TB_MODS = 'tabelas_modelos';
 // A4 a 96 dpi = 793,7 × 1122,5 px. A folha tem de ter MENOS que a página, senão sobra meio pixel e sai uma 2.ª página em branco.
 var TB_PAGE = { vertical: { w: 793, h: 1122 }, horizontal: { w: 1122, h: 793 } };
 var TB_PAD = 38;                       // ~10 mm de margem na folha
+var TB_PAD_T = 32;                     // tabelas: ~8,5 mm, margens pequenas e iguais para aproveitar o papel
 var TB_RASC = 'tabelas_rascunho_';
 var TB_MAX_JSON = 900000;              // a base recusa > 1 000 000 caracteres em blocos
 var TB_MESES = ['Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho', 'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro'];
@@ -100,7 +101,7 @@ function tbNormBlocos(arr) {
     if (!b || typeof b !== 'object') return;
     if (b.tipo === 'tabela') {
       var cols = (Array.isArray(b.cols) ? b.cols : []).map(function (c) {
-        return { id: c && c.id ? String(c.id) : tbNovoId(), n: c && c.n != null ? String(c.n) : '', w: tbLarg(c && c.w), o: !!(c && c.o) };
+        return { id: c && c.id ? String(c.id) : tbNovoId(), n: c && c.n != null ? String(c.n) : '', w: tbLarg(c && c.w), wp: (c && typeof c.wp === 'number' && c.wp > 0) ? Math.min(2000, c.wp) : 0, o: (c && c.o === true) ? true : ((c && c.o === false) ? false : null) };
       });
       if (!cols.length) cols = [tbNovaColuna('')];
       var rows = (Array.isArray(b.rows) ? b.rows : []).map(function (r) {
@@ -108,7 +109,7 @@ function tbNormBlocos(arr) {
         for (var i = 0; i < cols.length; i++) c.push(src[i] != null ? String(src[i]) : '');
         return { id: r && r.id ? String(r.id) : tbNovoId(), c: c };
       });
-      out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'tabela', origem: b.origem || 'manual', titulo: b.titulo ? String(b.titulo) : '', cols: cols, rows: rows, fs: Math.max(0, Math.min(30, tbInt(b.fs))) });
+      out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'tabela', origem: b.origem || 'manual', titulo: b.titulo ? String(b.titulo) : '', cols: cols, rows: rows, fs: (typeof b.fs === 'number' && b.fs > 0) ? Math.min(30, b.fs) : 0, um: !!b.um, ncortar: !!b.ncortar, nencher: !!b.nencher });
     } else if (b.tipo === 'texto') {
       out.push({ id: b.id ? String(b.id) : tbNovoId(), tipo: 'texto', origem: b.origem || 'manual', texto: b.texto != null ? String(b.texto) : '', tam: (b.tam === 'p' || b.tam === 'g') ? b.tam : 'm', neg: !!b.neg });
     } else if (b.tipo === 'grelha') {
@@ -148,7 +149,7 @@ function tbTabMoverColuna(b, i, d) {
   return Object.assign({}, b, { cols: tbMover(b.cols, i, d), rows: b.rows.map(function (r) { return Object.assign({}, r, { c: tbMover(r.c, i, d) }); }) });
 }
 function tbTabCab(b, ci, v) { return Object.assign({}, b, { cols: tbSubst(b.cols, ci, Object.assign({}, b.cols[ci], { n: v })) }); }
-function tbTabLarg(b, ci, delta) { return Object.assign({}, b, { cols: tbSubst(b.cols, ci, Object.assign({}, b.cols[ci], { w: tbLarg(b.cols[ci].w + delta) })) }); }
+function tbTabLarg(b, ci, delta) { return Object.assign({}, b, { cols: tbSubst(b.cols, ci, Object.assign({}, b.cols[ci], { w: tbLarg(b.cols[ci].w + delta), wp: 0 })) }); }
 function tbTabCel(b, ri, ci, v) {
   var r = b.rows[ri];
   return Object.assign({}, b, { rows: tbSubst(b.rows, ri, Object.assign({}, r, { c: tbSubst(r.c, ci, v) })) });
@@ -1618,9 +1619,9 @@ function tbGrNorm(b) {
   });
   var mapaNum = function (o, max) { var r = {}; Object.keys(o && typeof o === 'object' ? o : {}).forEach(function (k) { var v = tbInt(o[k]), i = tbInt(k); if (v >= 20 && v <= 900 && i >= 0 && i < max) r[i] = v; }); return r; };
   var merges = (Array.isArray(b.merges) ? b.merges : []).filter(function (m) { return Array.isArray(m) && m.length === 4 && m.every(function (x) { return Number.isInteger(x) && x >= 0; }) && m[2] >= m[0] && m[3] >= m[1] && (m[2] > m[0] || m[3] > m[1]) && m[2] < TB_GR_MAX_NL && m[3] < TB_GR_MAX_NC; });
-  var nao = {}; Object.keys(b.nao && typeof b.nao === 'object' ? b.nao : {}).forEach(function (k) { if (b.nao[k] && tbInt(k) < TB_GR_MAX_NC) nao[tbInt(k)] = true; });      // colunas que não se imprimem
+  var nao = {}; Object.keys(b.nao && typeof b.nao === 'object' ? b.nao : {}).forEach(function (k) { if ((b.nao[k] === true || b.nao[k] === false) && tbInt(k) < TB_GR_MAX_NC) nao[tbInt(k)] = b.nao[k]; });      // colunas que não se imprimem
   var filtro = {}; Object.keys(b.filtro && typeof b.filtro === 'object' ? b.filtro : {}).forEach(function (k) { if (typeof b.filtro[k] === 'string' && b.filtro[k]) filtro[tbInt(k)] = b.filtro[k].slice(0, 100); });
-  return { id: b.id ? String(b.id) : tbNovoId(), tipo: 'grelha', origem: b.origem || 'manual', nl: nl, nc: nc, cells: cells, cw: mapaNum(b.cw, TB_GR_MAX_NC), rh: mapaNum(b.rh, TB_GR_MAX_NL), merges: merges, escMan: (typeof b.escMan === 'number' && b.escMan > 0) ? Math.max(0.3, Math.min(2.5, b.escMan)) : 0, cong: !!b.cong, repCab: b.repCab !== false, aj1: b.aj1 !== false, orMan: !!b.orMan, filtro: filtro, nao: nao };
+  return { id: b.id ? String(b.id) : tbNovoId(), tipo: 'grelha', origem: b.origem || 'manual', nl: nl, nc: nc, cells: cells, cw: mapaNum(b.cw, TB_GR_MAX_NC), rh: mapaNum(b.rh, TB_GR_MAX_NL), merges: merges, um: !!b.um, ncortar: !!b.ncortar, nencher: !!b.nencher, escMan: (typeof b.escMan === 'number' && b.escMan > 0) ? Math.max(0.3, Math.min(2.5, b.escMan)) : 0, cong: !!b.cong, repCab: b.repCab !== false, aj1: b.aj1 !== false, orMan: !!b.orMan, filtro: filtro, nao: nao };
 }
 // extensão com conteúdo (maiores índices de linha/coluna usados)
 function tbGrUsado(b) {
@@ -2184,35 +2185,88 @@ function tbRicoClona(html, limpar) {
 // ── escolher colunas, ajustar à A4, letra ──
 var TB_FS_PADRAO = 13;            // px (≈ 9,75 pt)
 function tbPt(px) { return Math.round(px * 75) / 100; }
-function tbColsVis(b) { var v = b.cols.map(function (c, i) { return i; }).filter(function (i) { return !b.cols[i].o; }); return v.length ? v : [0]; }
-function tbTabLargPx(b, W) { var vis = tbColsVis(b), soma = 0; vis.forEach(function (i) { soma += tbLarg(b.cols[i].w); }); return vis.map(function (i) { return W * tbLarg(b.cols[i].w) / soma; }); }
-// Estima a altura da tabela para um tamanho de letra (px) e devolve o MAIOR tamanho em que cabe numa página; null se não couber (parte-se por páginas).
+// Uma coluna sem NENHUM dado (só o cabeçalho) não se imprime por defeito (o = null = automático); o utilizador pode mostrá-la (o = false) ou escondê-la (o = true).
+function tbColVaziaTab(b, i) { if (!b.rows.length) return false; for (var r = 0; r < b.rows.length; r++) if (String(b.rows[r].c[i] == null ? '' : b.rows[r].c[i]).trim() !== '') return false; return true; }
+function tbColOculta(b, i) { var o = b.cols[i].o; return o === true || (o !== false && tbColVaziaTab(b, i)); }
+function tbColsVis(b) { var v = b.cols.map(function (c, i) { return i; }).filter(function (i) { return !tbColOculta(b, i); }); return v.length ? v : [0]; }
+function tbColsAuto(b) { return b.cols.map(function (c, i) { return i; }).filter(function (i) { return b.cols[i].o == null && tbColVaziaTab(b, i); }); }
+function tbGrVazias(b) { var u = tbGrUsado(b), tem = {}, vz = {}; Object.keys(b.cells).forEach(function (k) { var q = tbKeyCel(k); if (q && q.r >= 1) { var v = b.cells[k].v; if (v != null && String(v).trim() !== '') tem[q.c] = true; } }); if (u.r >= 1) for (var c = 0; c <= u.c; c++) if (!tem[c]) vz[c] = true; return vz; }
+function tbGrColOculta(b, c, vz) { var n = (b.nao || {})[c]; return n === true || (n !== false && !!vz[c]); }
+function tbGrColsMostradas(b) { var u = tbGrUsado(b), vz = tbGrVazias(b), o = []; for (var c = 0; c <= Math.max(0, u.c); c++) if (!tbGrColOculta(b, c, vz)) o.push(c); return o.length ? o : [0]; }
+function tbColPeso(c) { return c.wp > 0 ? c.wp : tbLarg(c.w); }
+function tbTabLargPx(b, W) { var vis = tbColsVis(b), soma = 0; vis.forEach(function (i) { soma += tbColPeso(b.cols[i]); }); return vis.map(function (i) { return W * tbColPeso(b.cols[i]) / soma; }); }
+// ── repartir a largura pelas colunas: dá espaço a quem tem texto comprido (menos quebras → linhas mais baixas) ──
+function tbPrepM(M) { return M.map(function (r) { return r.map(function (t) { return String(t == null ? '' : t).split('\n').map(function (l) { return l.length; }); }); }); }
+function tbAltM(LL, ws, cw, lh, pad, inteiro) {        // altura estimada da matriz com as larguras ws (px); inteiro=false: linhas fracionárias (para otimizar sem "degraus")
+  var h = 0;
+  for (var r = 0; r < LL.length; r++) {
+    var m = 1;
+    for (var c = 0; c < ws.length; c++) { var n = 0, ls = LL[r][c]; for (var k = 0; k < ls.length; k++) { var x = ls[k] * cw * 1.08 / Math.max(8, ws[c] - 12); n += inteiro ? Math.max(1, Math.ceil(x)) : Math.max(1, x); } if (n > m) m = n; }
+    h += m * lh + pad;
+  }
+  return h;
+}
+function tbRepartirLargs(M, LL, Wb, cw, lh, pad, passos) {
+  var nc = M[0].length, mw = [], i, soma = 0;
+  for (i = 0; i < nc; i++) { var pal = 1; for (var r = 0; r < M.length; r++) String(M[r][i] == null ? '' : M[r][i]).split(/\s+/).forEach(function (w) { if (w.length > pal) pal = w.length; }); mw.push(Math.min(pal, 12) * cw * 1.08 + 14); soma += mw[i]; }
+  if (soma >= Wb) return mw.map(function (x) { return x * Wb / soma; });
+  var ws = mw.slice(), resto = Wb - soma, passo = Math.max(1.5, resto / (passos || 50));
+  while (resto > 0.5) {
+    var d = Math.min(passo, resto), melhor = 0, melhorAlt = 1e18;
+    for (i = 0; i < nc; i++) { ws[i] += d; var a = tbAltM(LL, ws, cw, lh, pad, false); ws[i] -= d; if (a < melhorAlt - 1e-9) { melhorAlt = a; melhor = i; } }
+    ws[melhor] += d; resto -= d;
+  }
+  return ws;
+}
+function tbMatrizVis(b) { var vis = tbColsVis(b); return [vis.map(function (i) { return b.cols[i].n || ''; })].concat(b.rows.map(function (r) { return vis.map(function (i) { return r.c[i] || ''; }); })); }
+// Altura estimada da tabela com a repartição de larguras de b e a letra fs (px).
 function tbTabAltura(b, fs, W) {
-  var vis = tbColsVis(b), ws = tbTabLargPx(b, W), h = 0, cw = fs * 0.56;
-  var linhas = function (txt, larg) { var n = 0; String(txt).split('\n').forEach(function (l) { n += Math.max(1, Math.ceil(l.length * cw / Math.max(10, larg - 14))); }); return n; };
-  var rowH = function (cells, ext) { var m = 1; cells.forEach(function (t, k) { m = Math.max(m, linhas(t, ws[k])); }); return m * fs * 1.3 + 10 + (ext || 0); };
-  h += rowH(vis.map(function (i) { return b.cols[i].n || ' '; }));
-  b.rows.forEach(function (r) { h += rowH(vis.map(function (i) { return r.c[i] || ' '; })); });
-  return h + (b.titulo ? fs * 1.6 + 6 : 0);
+  var M = tbMatrizVis(b), LL = tbPrepM(M), ws = tbTabLargPx(b, W);
+  return tbAltM(LL, ws, fs * 0.6, fs * 1.4, 9, true) + (b.titulo ? fs * 1.6 + 6 : 0);
 }
-function tbTabAjusta(b, pg) {
-  var W = pg.w - 2 * TB_PAD, H = pg.h - 2 * TB_PAD - 70, vis = tbColsVis(b), pesos = vis.map(function (i) {
-    var m = String(b.cols[i].n || '').length; b.rows.forEach(function (r) { m = Math.max(m, Math.min(40, String(r.c[i] || '').split('\n').reduce(function (a, l) { return Math.max(a, l.length); }, 0))); });
-    return Math.max(4, Math.min(40, m));
-  }), mx = Math.max.apply(null, pesos), cols = b.cols.map(function (c) { return c; });
-  vis.forEach(function (i, k) { cols[i] = Object.assign({}, b.cols[i], { w: Math.max(1, Math.min(8, Math.round(pesos[k] / mx * 8))) }); });
-  var nb = Object.assign({}, b, { cols: cols }), fs = 0;
-  for (var f = 22; f >= 8; f--) { if (tbTabAltura(nb, f, W) <= H) { fs = f; break; } }
-  var cabeUma = fs > 0;
-  if (!fs) fs = 11;            // não cabe numa página nem pequena: parte-se por páginas, com a letra ainda legível
-  return Object.assign(nb, { fs: fs, _cabeUma: cabeUma });
+function tbPagsMin(S, h0, Hp) { return Hp - h0 <= 1 ? 99 : Math.max(1, Math.ceil((S - h0) / (Hp - h0) - 1e-9)); }     // páginas para uma altura S, com o cabeçalho (h0) repetido em cada página
+// 'uma' = "Tudo numa página": a maior letra com que cabe em largura E altura (só ilegível → várias páginas).
+// 'ajustar': primeiro o MENOR nº de páginas com letra legível (≥ 7,5 pt), depois a MAIOR letra que cabe nesse nº de páginas.
+function tbTabAjusta(b, pg, modo) {
+  var W = pg.w - 2 * TB_PAD_T, Hp = pg.h - 2 * TB_PAD_T - 24 - 92, vis = tbColsVis(b), M = tbMatrizVis(b), LL = tbPrepM(M), LL0 = LL.slice(0, 1);
+  var grande = M.length > 150, passoF = grande ? 2 : 0.5, cache = {};
+  var avalia = function (f) {
+    if (cache[f]) return cache[f];
+    var cw = f * 0.6, lh = f * 1.4, ws = tbRepartirLargs(M, LL, W, cw, lh, 9, grande ? 20 : 50);
+    var S = (tbAltM(LL, ws, cw, lh, 9, true) + (b.titulo ? f * 1.6 + 6 : 0)) * 1.03, h0 = tbAltM(LL0, ws, cw, lh, 9, true);
+    return (cache[f] = { ws: ws, pags: tbPagsMin(S, h0, Hp) });
+  };
+  var minFs = 10.7, f, fs = 0, res = null, cabe = false;          // 10,7 px = 8 pt
+  if (modo === 'uma') {
+    for (f = 22; f >= minFs - 1e-9; f -= passoF) { var a = avalia(f); if (a.pags <= 1) { fs = f; res = a; cabe = true; break; } }
+  }
+  if (!fs) {
+    var nMin = avalia(minFs).pags;
+    for (f = 22; f >= minFs - 1e-9; f -= passoF) { var a2 = avalia(f); if (a2.pags <= nMin) { fs = f; res = a2; break; } }
+    if (!fs) { fs = minFs; res = avalia(minFs); }
+  }
+  var cols = b.cols.slice(); vis.forEach(function (i, k) { cols[i] = Object.assign({}, b.cols[i], { wp: Math.round(res.ws[k] * 10) / 10 }); });
+  return Object.assign({}, b, { cols: cols, fs: Math.round(fs * 2) / 2, um: modo === 'uma' && cabe, _cabe: cabe, _paginas: res.pags });
 }
+var TbFluxoCache = {};
+function tbUsaFluxo(blocos) { return (blocos || []).some(function (b) { return b && b.tipo === 'tabela'; }); }       // tabelas imprimem-se como fluxo de páginas (largura toda, letra legível, linhas que passam de página)
 function tbTemFs(blocos) { return (blocos || []).some(function (b) { return b && b.tipo === 'tabela' && b.fs > 0; }); }
 // Folhas antigas com letra escolhida imprimem-se como fluxo de páginas (cabeçalho repetido); as outras ficam como sempre.
 function tbDocParaFluxo(d) {
+  var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], pts = [];
+  var efetivo = function (b) {
+    var e = b;
+    if (!(b.fs > 0)) {              // letra automática: calcula-se agora, para a orientação atual (não se grava)
+      var k = JSON.stringify([b.cols, b.rows, b.titulo, d.orientacao, !!b.um]);
+      if (!TbFluxoCache[k]) { if (Object.keys(TbFluxoCache).length > 40) TbFluxoCache = {}; TbFluxoCache[k] = tbTabAjusta(b, pg, b.um ? 'uma' : 'ajustar'); }
+      e = TbFluxoCache[k];
+    }
+    pts.push(tbPt(e.fs)); return e;
+  };
   var w = tbSemanaIso(d.data_doc), cab = '<h2>' + tbEsc(d.titulo || ' ') + '</h2><p style="font-size:12px"><strong>' + tbEsc(w ? tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + ' · KW ' + w.semana + '/' + w.ano : '') + (d.etiqueta ? '  ·  ' + tbEsc(d.etiqueta) : '') + '</strong></p>';
-  var html = cab + (d.blocos || []).map(function (b) { return b.tipo === 'tabela' ? tbTabelaParaRico(b) : tbBlocosParaRicoHtml([b]); }).join('');
-  return Object.assign({}, d, { blocos: [Object.assign(tbNovoBlocoRico(html), { id: 'fluxo', num: true })] });
+  var html = cab + (d.blocos || []).map(function (b) { return b.tipo === 'tabela' ? tbTabelaParaRico(efetivo(b)) : tbBlocosParaRicoHtml([b]); }).join('');
+  var tabs = (d.blocos || []).filter(function (b) { return b.tipo === 'tabela'; });
+  return Object.assign({}, d, { blocos: [Object.assign(tbNovoBlocoRico(html), { id: 'fluxo', num: true, pad: TB_PAD_T, pt: pts.length ? Math.min.apply(null, pts) : 0, igual: tabs.some(function (b) { return b.ncortar; }), cortar: !tabs.some(function (b) { return b.ncortar; }), encher: !tabs.some(function (b) { return b.nencher; }) })] });
 }
 function tbTabelaParaRico(b) {
   var vis = tbColsVis(b), ws = tbTabLargPx(b, 100), fs = b.fs > 0 ? b.fs : TB_FS_PADRAO, bd = 'border:1px solid #000000';
@@ -2423,7 +2477,8 @@ var TB_RICO_CSS =
   '.tb-rico td.tb-cs,.tb-rico th.tb-cs{background-image:linear-gradient(rgba(6,182,212,.28),rgba(6,182,212,.28))}' +
   '.tb-rico.tb-faixa ::selection{background:transparent}' +
   '.tb-rico div[data-qp]{border-top:2px dashed #888;margin:10px 0;height:0;position:relative;user-select:none}.tb-rico div[data-qp]::after{content:"quebra de página";position:absolute;top:-10px;left:50%;transform:translateX(-50%);background:#fff;color:#666;font-size:11px;padding:0 6px}' +
-  '.tb-rico-c div[data-qp]{height:0;margin:0;border:0}';
+  '.tb-rico-c div[data-qp]{height:0;margin:0;border:0}' +
+  '.tb-ex td,.tb-ex th{padding-top:calc(4px + var(--tb-x,0px)) !important;padding-bottom:calc(4px + var(--tb-x,0px)) !important}';
 function TbRicoCabRod(p) {
   var b = p.bloco;
   return tbH('div', { style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 12, marginBottom: 12 } },
@@ -2755,7 +2810,8 @@ function tbRicoLinhas(el, base, k, out) {
   tops.sort(function (a, b) { return a - b; });
   var ult = -1e9; tops.forEach(function (t) { if (t - ult > 6) { out.push(t); ult = t; } });
 }
-function tbRicoCortes(raiz, H, W) {
+function tbRicoCortes(raiz, H, W, o) {
+  o = o || {};
   // Se a pré-visualização está com "zoom" (ecrãs estreitos), as medidas vêm à escala: k = escala atual (a largura real é W).
   var r0 = raiz.getBoundingClientRect(), base = r0.top, k = (r0.width / W) || 1, total = r0.height / k;
   var rel = function (el) { return (el.getBoundingClientRect().top - base) / k; };
@@ -2774,52 +2830,88 @@ function tbRicoCortes(raiz, H, W) {
     else if (tag === 'UL' || tag === 'OL') Array.prototype.forEach.call(ch.querySelectorAll('li'), function (li) { cands.push(rel(li)); tbRicoLinhas(li, base, k, cands); });
     else tbRicoLinhas(ch, base, k, cands);
   });
-  var cortes = [0], cabs = [null], ini = 0, guarda = 0;
-  while (true) {
-    var cab = null; tabelas.forEach(function (t) { if (t.top < ini - 0.5 && ini < t.fim - 0.5) cab = t; });
-    var Hp = H - (cab ? cab.hh : 0);
-    if (!(total - ini > Hp + 0.5 && guarda++ < 400)) break;
-    var lim = ini + Hp, alvo = null, forcado = false;
-    forcados.forEach(function (f) { if (f > ini + 0.5 && f <= lim + 0.5 && (alvo === null || f < alvo)) { alvo = f; forcado = true; } });
-    if (alvo === null) { cands.forEach(function (c) { if (c > ini + 1 && c <= lim + 0.5 && (alvo === null || c > alvo)) alvo = c; }); }
-    if (alvo !== null && !forcado) titulos.forEach(function (t) { if (Math.abs(t.fim - alvo) < 14 && t.top > ini + 1) alvo = t.top; });        // um título nunca fica sozinho no fim da página
-    if (alvo === null) alvo = lim;
-    cortes.push(alvo); ini = alvo;
-    var cab2 = null; tabelas.forEach(function (t) { if (t.top < ini - 0.5 && ini < t.fim - 0.5) cab2 = t; }); cabs.push(cab2);
+  // T = altura-alvo por página (só no modo "igual"): corta no candidato mais perto de ini+T, para as páginas ficarem equilibradas.
+  var corre = function (T) {
+    var cortes = [0], cabs = [null], ini = 0, guarda = 0;
+    while (true) {
+      var cab = null; tabelas.forEach(function (t) { if (t.top < ini - 0.5 && ini < t.fim - 0.5) cab = t; });
+      var Hp = H - (cab ? cab.hh : 0);
+      if (!(total - ini > Hp + 0.5 && guarda++ < 400)) break;
+      var lim = ini + Hp, alvo = null, forcado = false;
+      forcados.forEach(function (f) { if (f > ini + 0.5 && f <= lim + 0.5 && (alvo === null || f < alvo)) { alvo = f; forcado = true; } });
+      if (alvo === null) {
+        if (o.cortar) alvo = T ? Math.min(lim, ini + T) : lim;                       // "permitir cortar linhas": a página enche-se até ao fim
+        else if (T) { var ideal = ini + T; cands.forEach(function (c) { if (c > ini + 1 && c <= lim + 0.5 && (alvo === null || Math.abs(c - ideal) < Math.abs(alvo - ideal))) alvo = c; }); }
+        else { cands.forEach(function (c) { if (c > ini + 1 && c <= lim + 0.5 && (alvo === null || c > alvo)) alvo = c; }); }
+      }
+      if (alvo !== null && !forcado && !o.cortar) titulos.forEach(function (t) { if (Math.abs(t.fim - alvo) < 14 && t.top > ini + 1) alvo = t.top; });        // um título nunca fica sozinho no fim da página
+      if (alvo === null) alvo = lim;
+      cortes.push(alvo); ini = alvo;
+      var cab2 = null; tabelas.forEach(function (t) { if (t.top < ini - 0.5 && ini < t.fim - 0.5) cab2 = t; }); cabs.push(cab2);
+    }
+    return { cortes: cortes, cabs: cabs };
+  };
+  var r = corre(0);
+  if (o.igual && r.cortes.length > 1 && !forcados.length) {          // distribuir por igual: nunca uma última página só com uma linha
+    var N = r.cortes.length, hh = tabelas.length ? tabelas[0].hh : 0, T0 = (total + (N - 1) * hh) / N;
+    for (var tent = 0; tent < 8; tent++) { var r2 = corre(Math.min(H, T0 * (1 + tent * 0.04))); if (r2.cortes.length <= N) { r = r2; break; } }
   }
-  return { cortes: cortes, total: total, cabs: cabs };
+  return { cortes: r.cortes, total: total, cabs: r.cabs };
 }
 function TbPaginasRico(p) {
   var d = p.dados, b = tbBlocoRico(d.blocos), urls = React.useContext(TbUrlsCtx);
   var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
-  var cabH = b && b.cab ? 24 : 0, rodH = b && (b.rod || b.num) ? 24 : 0, W = pg.w - 2 * TB_PAD, H = pg.h - 2 * TB_PAD - cabH - rodH;
+  var PAD = b && b.pad > 0 ? b.pad : TB_PAD, cabH = b && b.cab ? 24 : 0, rodH = b && (b.rod || b.num) ? 24 : 0, W = pg.w - 2 * PAD, H = pg.h - 2 * PAD - cabH - rodH;
   var vista = React.useMemo(function () { return b ? tbRicoLimpa(b.html, { urls: urls, vista: true }) : ''; }, [b && b.html, urls]);
   var semUrl = vista.indexOf('data-sem-url') !== -1;
   var _m = React.useState(null); var m = _m[0], setM = _m[1];
-  var ref = React.useRef(null);
-  var chave = vista + '|' + W + '|' + H;
+  var ref = React.useRef(null), infoRef = React.useRef(null);
+  React.useEffect(function () { if (p.onInfo && infoRef.current) p.onInfo(infoRef.current); });
+  var opCort = { igual: !!(b && b.igual), cortar: !!(b && b.cortar) }, encher = !!(b && b.encher);
+  var chave = vista + '|' + W + '|' + H + '|' + opCort.igual + opCort.cortar + encher;
   React.useEffect(function () {
     var t = ref.current; if (!t || semUrl) return;
     var vivo = true;
     var esperar = Array.prototype.filter.call(t.querySelectorAll('img'), function (im) { return !im.complete; }).map(function (im) { return new Promise(function (ok) { im.addEventListener('load', ok); im.addEventListener('error', ok); }); });
-    var medir = function () { if (vivo && ref.current) setM({ chave: chave, r: tbRicoCortes(ref.current, H, W) }); };
+    var medir = function () {
+      if (!vivo || !ref.current) return;
+      var el = ref.current, ex = 0;
+      el.style.setProperty('--tb-x', '0px');
+      var r = tbRicoCortes(el, H, W, opCort);
+      if (encher) {        // "Preencher a altura": reparte a sobra de cada página pelo espaço das linhas, sem mudar o número de páginas
+        var N0 = r.cortes.length, linhasN = el.querySelectorAll('tr').length, hh = 0; Array.prototype.forEach.call(el.querySelectorAll('table'), function (tb) { if (tb.rows.length) hh = Math.max(hh, tb.rows[0].getBoundingClientRect().height); });
+        var folga = N0 * H - r.total - (N0 > 1 ? (N0 - 1) * hh : 0);
+        if (linhasN && folga > 2) {
+          var e = Math.min(60, folga / linhasN * 0.96);
+          for (var t2 = 0; t2 < 7 && e > 0.5; t2++) {
+            el.style.setProperty('--tb-x', (e / 2) + 'px');
+            var r3 = tbRicoCortes(el, H, W, opCort);
+            if (r3.cortes.length <= N0) { r = r3; ex = e / 2; break; }
+            e *= 0.85;
+          }
+          if (!ex) el.style.setProperty('--tb-x', '0px');
+        }
+      }
+      setM({ chave: chave, r: r, ex: ex });
+    };
     if (esperar.length) Promise.all(esperar).then(function () { requestAnimationFrame(medir); }); else medir();
     return function () { vivo = false; };
   }, [chave, semUrl]);
   if (!b) return null;
   var medidor = tbH('div', { key: 'medidor', 'aria-hidden': 'true', style: { position: 'absolute', left: -99999, top: 0, width: W, visibility: 'hidden' } },
-    tbH('div', { ref: ref, className: 'tb-rico-c', style: { width: W, display: 'flow-root' }, dangerouslySetInnerHTML: { __html: vista } }));
+    tbH('div', { ref: ref, className: 'tb-rico-c tb-ex', style: { width: W, display: 'flow-root' }, dangerouslySetInnerHTML: { __html: vista } }));
   if (!m || m.chave !== chave) return tbH('div', { 'data-img-pendente': '1', className: 'tb-no-print', style: { padding: 12, color: '#555' } }, medidor, 'A preparar as páginas…');
-  var cortes = m.r.cortes, total = m.r.total, N = cortes.length, cabsT = m.r.cabs || [];
+  var cortes = m.r.cortes, total = m.r.total, N = cortes.length, cabsT = m.r.cabs || [], exv = { '--tb-x': (m.ex || 0) + 'px' };
+  infoRef.current = { paginas: N, pt: b.pt || 0 };
   var cinza = { fontSize: 11, color: '#444', fontFamily: 'Arial, Helvetica, sans-serif' };
   return tbH(React.Fragment, null, medidor, cortes.map(function (ini, i) {
     var fim = i + 1 < N ? cortes[i + 1] : Math.max(total, ini + 1), cabT = cabsT[i] || null, res = cabT ? cabT.hh : 0;
     return tbH('div', { key: 'p' + i, className: 'tb-pag', 'data-pagina': i + 1, style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxShadow: '0 4px 16px rgba(0,0,0,.4)', flexShrink: 0, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } },
-      b.cab ? tbH('div', { 'data-cab': '1', style: Object.assign({ position: 'absolute', left: TB_PAD, top: TB_PAD - 4, width: W, height: 20, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }, cinza) }, b.cab) : null,
-      cabT ? tbH('div', { 'data-cab-tabela': '1', className: 'tb-rico-c', style: { position: 'absolute', left: TB_PAD, top: TB_PAD + cabH, width: W, height: res, overflow: 'hidden' }, dangerouslySetInnerHTML: { __html: cabT.html } }) : null,
-      tbH('div', { style: { position: 'absolute', left: TB_PAD, top: TB_PAD + cabH + res, width: W, height: Math.max(1, fim - ini), overflow: 'hidden' } },
-        tbH('div', { className: 'tb-rico-c', style: { position: 'absolute', left: 0, top: -ini, width: W, display: 'flow-root' }, dangerouslySetInnerHTML: { __html: vista } })),
-      rodH ? tbH('div', { 'data-rod': '1', style: Object.assign({ position: 'absolute', left: TB_PAD, bottom: TB_PAD - 4, width: W, height: 20, display: 'flex', justifyContent: 'space-between', gap: 10 }, cinza) },
+      b.cab ? tbH('div', { 'data-cab': '1', style: Object.assign({ position: 'absolute', left: PAD, top: PAD - 4, width: W, height: 20, overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' }, cinza) }, b.cab) : null,
+      cabT ? tbH('div', { 'data-cab-tabela': '1', className: 'tb-rico-c tb-ex', style: Object.assign({ position: 'absolute', left: PAD, top: PAD + cabH, width: W, height: res, overflow: 'hidden' }, exv), dangerouslySetInnerHTML: { __html: cabT.html } }) : null,
+      tbH('div', { style: { position: 'absolute', left: PAD, top: PAD + cabH + res, width: W, height: Math.max(1, fim - ini), overflow: 'hidden' } },
+        tbH('div', { className: 'tb-rico-c tb-ex', style: Object.assign({ position: 'absolute', left: 0, top: -ini, width: W, display: 'flow-root' }, exv), dangerouslySetInnerHTML: { __html: vista } })),
+      rodH ? tbH('div', { 'data-rod': '1', style: Object.assign({ position: 'absolute', left: PAD, bottom: PAD - 4, width: W, height: 20, display: 'flex', justifyContent: 'space-between', gap: 10 }, cinza) },
         tbH('span', { style: { overflow: 'hidden', whiteSpace: 'nowrap', textOverflow: 'ellipsis' } }, b.rod || ''), b.num ? tbH('span', { style: { whiteSpace: 'nowrap' } }, 'Página ' + (i + 1) + ' de ' + N) : null) : null);
   }));
 }
@@ -2827,7 +2919,7 @@ function TbPaginasRico(p) {
 function TbFolhaRico(p) {
   var d = p.dados, b = tbBlocoRico(d.blocos), urls = React.useContext(TbUrlsCtx);
   var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
-  var vista = React.useMemo(function () { return b ? tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true }) : ''; }, [b && b.html, urls, p.semImagens]);
+  var vista = React.useMemo(function () { return b ? tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true, semImagens: !!p.semImagens }) : ''; }, [b && b.html, urls, p.semImagens]);
   return tbH('div', { className: 'tb-folha', style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxSizing: 'border-box', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } },
     b && b.cab ? tbH('div', { style: { position: 'absolute', left: TB_PAD, top: TB_PAD - 4, fontSize: 11, color: '#444', fontFamily: 'Arial, Helvetica, sans-serif' } }, b.cab) : null,
     tbH('div', { style: { position: 'absolute', left: TB_PAD, top: TB_PAD + (b && b.cab ? 24 : 0), width: pg.w - 2 * TB_PAD, bottom: TB_PAD, overflow: 'hidden' } },
@@ -3012,14 +3104,14 @@ function TbEditorWord(p) {
     modo === 'd' ? tbH(TbBtn, { onClick: p.onImprimir }, '🖨 Imprimir') : null,
     modo === 'd' ? tbH(TbBtn, { onClick: p.onModelo }, '📑 Guardar como modelo') : null,
     tbH(TbBtn, { onClick: function () { fich.current.click(); } }, '📥 Importar .docx'), tbH(TbBtn, { onClick: p.onExportarDocx }, '📤 Exportar .docx'),
-    tbH(TbBtn, { onClick: function () { setPrevia(!previa); }, tipo: previa ? 'primario' : 'sec' }, '👁 Pré-visualizar páginas'),
+    tbH(TbBtn, { onClick: function () { setGrandeW(true); }, tipo: 'primario' }, '👁 Pré-visualizar páginas'),
     tbH(TbBtn, { onClick: function () { setGrandeW(true); } }, '⛶ Ver grande'),
     modo === 'd' ? tbH(TbBtn, { onClick: p.onConverterCalculo }, '📊 Tabelas → folha de cálculo') : null,
     tbH(TbBtn, { disabled: p.nova, onClick: p.onDuplicar, title: p.nova ? 'Guarda primeiro' : '' }, '⧉ Duplicar'),
     tbH(TbBtn, { tipo: 'perigo', onClick: p.onApagar }, p.nova ? '🗑 Descartar' : '🗑 Apagar'),
     tbH('input', { ref: fich, type: 'file', accept: '.docx', 'aria-label': 'Importar documento .docx', style: { display: 'none' }, onChange: function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) p.onImportarDocx(f); } }));
   return tbH('div', null,
-    tbH(TbBarraTopo, { titulo: modo === 'd' ? (p.nova ? 'Novo documento' : 'Editar documento') : (p.nova ? 'Novo modelo (documento)' : 'Editar modelo (documento)'), onVoltar: p.onVoltar }),
+    tbH(TbBarraTopo, { titulo: modo === 'd' ? (p.nova ? 'Novo documento' : 'Editar documento') : (p.nova ? 'Novo modelo (documento)' : 'Editar modelo (documento)'), onVoltar: p.onVoltar, direita: tbH(TbBtn, { pequeno: true, tipo: 'primario', rot: 'Ver como sai impresso', onClick: function () { setGrandeW(true); } }, '👁 Ver como sai impresso') }),
     tbH('div', { style: { padding: 12, paddingBottom: 110, maxWidth: 1000, margin: '0 auto' } },
       modo === 'd' && p.estadoDoc === 'alterada' ? tbH('div', { style: { background: T.red, color: '#fff', borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Alterada depois de impressa — volta a contar como por imprimir.') : null,
       p.recuperado ? tbH('div', { style: { background: TB_ACENTO, color: TB_ACENTO_TXT, borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Rascunho recuperado deste aparelho. Ainda não está guardado na base.') : null,
@@ -3031,8 +3123,8 @@ function TbEditorWord(p) {
         extrasBarra: tbH(TbRImagens, { onFicheiros: p.onFicheirosImagem, onColar: p.onColarImagem }) }),
       previa ? tbH('div', { 'data-previa': '1', style: { marginTop: 16 } },
         tbH('div', { style: { fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', marginBottom: 6 } }, 'Pré-visualização de impressão · A4 ' + (d.orientacao === 'horizontal' ? 'horizontal' : 'vertical')),
-        tbH('div', { style: { zoom: Math.min(1, larguraPrev / pg.w), display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' } }, tbH(TbPaginasRico, { dados: d }))) : null),
-    grandeW ? tbH(TbVerGrande, { doc: d, onFechar: function () { setGrandeW(false); } }) : null,
+        tbH(TbEscalado, { largura: pg.w, zoom: Math.min(1, larguraPrev / pg.w) }, tbH(TbPaginasRico, { dados: d }))) : null),
+    grandeW ? tbH(TbVerGrande, { doc: d, onImprimir: modo === 'd' ? function () { setGrandeW(false); p.onImprimir(); } : null, onFechar: function () { setGrandeW(false); } }) : null,
     tbH(TbBarraGuardar, { dados: d, orig: p.orig, nova: p.nova, guardadoEm: p.guardadoEm, ocupado: p.ocupado, onGuardar: p.onGuardar }));
 }
 
@@ -3081,13 +3173,13 @@ var TbUrlsCtx = React.createContext({});      // caminho da imagem → URL assin
 function TbBlocoFolha(p) {
   var b = p.bloco, urls = React.useContext(TbUrlsCtx);
   if (b.tipo === 'tabela') {
-    var visT = tbColsVis(b), somaT = 0; visT.forEach(function (i) { somaT += tbLarg(b.cols[i].w); });
+    var visT = tbColsVis(b), somaT = 0; visT.forEach(function (i) { somaT += tbColPeso(b.cols[i]); });
     var fsT = b.fs > 0 ? b.fs : TB_FS_PADRAO;
     var cel = { border: '1px solid #000', padding: '4px 6px', fontSize: fsT, lineHeight: 1.3, textAlign: 'left', verticalAlign: 'top', wordBreak: 'break-word', overflowWrap: 'anywhere', whiteSpace: 'pre-wrap' };
     return tbH('div', { style: { marginBottom: 14 } },
       b.titulo ? tbH('div', { style: { fontWeight: 800, fontSize: fsT + 1, marginBottom: 4 } }, b.titulo) : null,
       tbH('table', { style: { width: '100%', borderCollapse: 'collapse', tableLayout: 'fixed' } },
-        tbH('colgroup', null, visT.map(function (i) { return tbH('col', { key: b.cols[i].id, style: { width: (tbLarg(b.cols[i].w) / somaT * 100) + '%' } }); })),
+        tbH('colgroup', null, visT.map(function (i) { return tbH('col', { key: b.cols[i].id, style: { width: (tbColPeso(b.cols[i]) / somaT * 100) + '%' } }); })),
         tbH('thead', null, tbH('tr', null, visT.map(function (i) { return tbH('th', { key: b.cols[i].id, style: Object.assign({}, cel, { background: '#E5E7EB', fontWeight: 800 }) }, b.cols[i].n || ' '); }))),
         tbH('tbody', null, b.rows.map(function (r) { return tbH('tr', { key: r.id }, visT.map(function (i) { return tbH('td', { key: b.cols[i].id, style: Object.assign({}, cel, { height: 22 }) }, r.c[i] || ' '); })); }))));
   }
@@ -3096,11 +3188,11 @@ function TbBlocoFolha(p) {
   }
   if (b.tipo === 'grelha') {
     var calcG = tbCalcular(b.cells), uG = tbGrUsado(b), linG = tbGrLinhasVisiveis(b, calcG, Math.min(uG.r, 79)), colG = [];
-    for (var cg = 0; cg <= Math.min(Math.max(0, uG.c), 29); cg++) if (!(b.nao && b.nao[cg])) colG.push(cg);
+    colG = tbGrColsMostradas(b).filter(function (c) { return c <= 29; });
     if (!colG.length) colG.push(0);
     return tbH('div', { style: { marginBottom: 14, overflow: 'hidden' } }, tbH(TbGrelhaEstatica, { b: b, calc: calcG, linhas: linG, colunas: colG }));
   }
-  if (b.tipo === 'rico') return tbH('div', { className: 'tb-rico-c', dangerouslySetInnerHTML: { __html: tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true }) } });
+  if (b.tipo === 'rico') return tbH('div', { className: 'tb-rico-c', dangerouslySetInnerHTML: { __html: tbRicoLimpa(b.html, { urls: p.semImagens ? {} : urls, vista: true, semImagens: !!p.semImagens }) } });
   if (b.tipo === 'imagem') {
     var url = urls[b.path];
     var estilo = { display: 'block', width: tbLargImg(b.larg) + '%', aspectRatio: (b.w && b.h) ? b.w + ' / ' + b.h : '4 / 3', margin: b.centrar ? '0 auto' : 0, background: '#EEE' };
@@ -3125,7 +3217,7 @@ function TbFolha(p) {
     if (Math.abs(s - esc) > 0.001) setEsc(s);
   });
   if (tbTemRico(d.blocos)) return tbH(TbFolhaRico, { dados: d, semImagens: p.semImagens });
-  if (tbTemFs(d.blocos)) return tbH(TbFolhaRico, { dados: tbDocParaFluxo(d), semImagens: p.semImagens });
+  if (tbUsaFluxo(d.blocos)) return tbH(TbFolhaRico, { dados: tbDocParaFluxo(d), semImagens: p.semImagens });
   var w = tbSemanaIso(d.data_doc);
   return tbH('div', { className: 'tb-folha', style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxSizing: 'border-box', fontFamily: 'Arial, Helvetica, sans-serif', WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } },
     tbH('div', { ref: ref, style: { position: 'absolute', left: TB_PAD, top: TB_PAD, width: pg.w - 2 * TB_PAD, transformOrigin: 'top center', transform: esc < 1 ? 'scale(' + esc + ')' : 'none' } },
@@ -3138,6 +3230,24 @@ function TbFolha(p) {
     esc < 0.999 && !p.semAviso ? tbH('div', { className: 'tb-no-print', style: { position: 'absolute', right: 8, bottom: 8, background: '#B45309', color: '#fff', padding: '4px 8px', fontSize: 12, fontWeight: 800 } }, 'Reduzido a ' + Math.round(esc * 100) + '% para caber numa página') : null);
 }
 // Folha reduzida (pré-visualização / miniatura): cabe numa caixa largura×altura (altura opcional).
+// Miniatura da lista: proporção real da página (vertical/horizontal), largura toda do cartão e a parte de CIMA da folha ampliada
+// (título e primeiras linhas legíveis). Tocar abre a pré-visualização grande.
+function TbMiniatura(p) {
+  var ref = React.useRef(null), _w = React.useState(0), w = _w[0], setW = _w[1];
+  var pg = TB_PAGE[p.dados.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  React.useLayoutEffect(function () {
+    var el = ref.current; if (!el) return;
+    var ler = function () { var x = el.clientWidth; setW(function (a) { return Math.abs(a - x) > 0.5 ? x : a; }); };
+    ler(); var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(ler) : null; if (ro) ro.observe(el);
+    return function () { if (ro) ro.disconnect(); };
+  }, []);
+  var esc = Math.max(w / pg.w, Math.min(0.85, w / 460)), alt = Math.round(w * pg.h / pg.w), altMax = p.altMax || 300;
+  var vertical = pg.h > pg.w;
+  return tbH('button', { ref: ref, type: 'button', 'data-miniatura': '1', 'aria-label': 'Ver «' + (p.titulo || 'Sem título') + '» em grande', onClick: p.onVer,
+    style: { display: 'block', position: 'relative', width: '100%', height: w ? Math.min(alt, vertical ? altMax : alt) : 160, padding: 0, margin: 0, border: tbBorda(), borderRadius: 10, background: '#fff', overflow: 'hidden', cursor: 'pointer', textAlign: 'left', color: '#000', font: 'inherit', fontWeight: 400 } },
+    w ? tbH('div', { style: { position: 'absolute', left: 0, top: 0, width: pg.w, height: pg.h, transform: 'scale(' + esc + ')', transformOrigin: '0 0', pointerEvents: 'none' } }, tbH(TbFolha, { dados: p.dados, semAviso: true, semImagens: true })) : null,
+    tbH('span', { style: { position: 'absolute', right: 6, bottom: 6, background: 'rgba(15,23,42,.85)', color: '#fff', borderRadius: 8, padding: '2px 8px', fontSize: 13, fontWeight: 800 } }, '👁 Ver'));
+}
 function TbFolhaMini(p) {
   var pg = TB_PAGE[p.dados.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
   var s = p.altura ? Math.min(p.largura / pg.w, p.altura / pg.h) : p.largura / pg.w;
@@ -3160,6 +3270,7 @@ function TbCaixaBloco(p) {
 }
 function TbEditorTabela(p) {
   var b = p.bloco, on = p.onChange, duv = b.duv || {};
+  var _mu = React.useState(''); var msgUma = _mu[0], setMsgUma = _mu[1];
   var amarelo = { background: '#FDE047', color: '#1a1a1a', borderColor: '#CA8A04' };      // célula duvidosa (leitura de print)
   var duvC = function (rid, cid) { return duv[rid] && duv[rid][cid] ? amarelo : {}; };
   // Ctrl+V de células do Excel / tabela do Word: pergunta se substitui ou acrescenta. Uma só célula cola-se normalmente.
@@ -3169,28 +3280,33 @@ function TbEditorTabela(p) {
     e.preventDefault(); e.nativeEvent.__tbTabela = true;
     p.aoColarTabela(r);
   };
-  var pgT = TB_PAGE[p.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], visN = b.cols.filter(function (c) { return !c.o; }).length;
+  var pgT = TB_PAGE[p.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], visN = tbColsVis(b).length, autoVaz = tbColsAuto(b);
   var setOcul = function (i, o) { on(Object.assign({}, b, { cols: tbSubst(b.cols, i, Object.assign({}, b.cols[i], { o: o })) })); };
   var todasOcul = function (o) { on(Object.assign({}, b, { cols: b.cols.map(function (c) { return Object.assign({}, c, { o: o }); }) })); };
-  var ajustarT = function () { var r = tbTabAjusta(b, pgT); delete r._cabeUma; on(r); };
+  var ajustarT = function (modo) { var r = tbTabAjusta(b, pgT, modo), cabe = r._cabe; delete r._cabe; delete r._paginas; on(r); setMsgUma(modo === 'uma' && !cabe ? 'Tudo numa página só com letra ilegível (menos de 8 pt): usei o menor número de páginas possível com letra legível. Oculta colunas ou muda para horizontal para caber numa só.' : ''); };
   var mudaFs = function (d) { var f = Math.max(6, Math.min(30, (b.fs > 0 ? b.fs : TB_FS_PADRAO) + d)); on(Object.assign({}, b, { fs: f })); };
   var fsAtual = b.fs > 0 ? b.fs : TB_FS_PADRAO, Wt = pgT.w - 2 * TB_PAD, Ht = pgT.h - 2 * TB_PAD - 70;
   var multiPag = b.fs > 0 && tbTabAltura(b, b.fs, Wt) > Ht;
   var fsH = b.fs > 0 && p.orientacao !== 'horizontal' && p.onOrientacao ? tbTabAjusta(b, TB_PAGE.horizontal).fs : 0, fsV = fsH ? tbTabAjusta(b, TB_PAGE.vertical).fs : 0;
   var larga = p.orientacao !== 'horizontal' && p.onOrientacao && (visN >= TB_COLUNAS_HORIZONTAL || (b.fs > 0 && tbPt(b.fs) < 8) || (fsH && fsH >= fsV * 1.2));
-  var painelT = tbH('details', { 'data-colunas': '1', open: b.cols.some(function (c) { return c.o; }) || b.cols.length >= TB_COLUNAS_HORIZONTAL || b.fs > 0, style: { background: T.surface2, borderRadius: 10, padding: '8px 10px', marginBottom: 10 } },
+  var painelT = tbH('details', { 'data-colunas': '1', open: b.cols.some(function (c) { return c.o === true; }) || autoVaz.length > 0 || b.cols.length >= TB_COLUNAS_HORIZONTAL || b.fs > 0, style: { background: T.surface2, borderRadius: 10, padding: '8px 10px', marginBottom: 10 } },
     tbH('summary', { style: { fontWeight: 900, cursor: 'pointer' } }, '🖨 Colunas e impressão (' + visN + ' de ' + b.cols.length + ' colunas)' + (b.fs > 0 ? ' · letra ' + tbPt(b.fs) + ' pt' : '')),
     tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' } },
       tbH(TbBtn, { pequeno: true, onClick: function () { todasOcul(false); } }, 'Todas'), tbH(TbBtn, { pequeno: true, onClick: function () { todasOcul(true); } }, 'Nenhuma'),
-      tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: ajustarT, title: 'Usa a largura toda da folha e a maior letra que cabe' }, '↔ Ajustar à A4')),
+      tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { ajustarT('ajustar'); }, title: 'Usa a largura toda da folha e a maior letra com o menor número de páginas' }, '↔ Ajustar à A4'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { ajustarT('uma'); }, title: 'A maior letra legível com que a tabela inteira cabe numa só página' }, '▣ Tudo numa página')),
+    msgUma ? tbH('div', { role: 'status', style: { background: '#FDE047', color: '#1a1a1a', border: '2px solid #CA8A04', borderRadius: 10, padding: '6px 10px', fontWeight: 800, marginBottom: 6 } }, msgUma) : null,
     tbH('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(200px, 1fr))', gap: 6 } }, b.cols.map(function (c, i) {
       return tbH('div', { key: c.id, style: { display: 'flex', gap: 4, alignItems: 'center' } },
         tbH('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, fontSize: 14, flex: 1, minWidth: 0 } },
-          tbH('input', { type: 'checkbox', checked: !c.o, style: { width: 20, height: 20 }, 'aria-label': 'Mostrar a coluna ' + (c.n || (i + 1)), onChange: function (e) { setOcul(i, !e.target.checked); } }),
-          tbH('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, c.n || ('coluna ' + (i + 1)))),
+          tbH('input', { type: 'checkbox', checked: !tbColOculta(b, i), style: { width: 20, height: 20 }, 'aria-label': 'Mostrar a coluna ' + (c.n || (i + 1)), onChange: function (e) { setOcul(i, !e.target.checked); } }),
+          tbH('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (c.n || ('coluna ' + (i + 1))) + (c.o == null && tbColVaziaTab(b, i) ? ' (vazia)' : ''))),
         tbH(TbBtn, { pequeno: true, rot: 'Mover a coluna ' + (c.n || (i + 1)) + ' para a esquerda', disabled: i === 0, onClick: function () { on(tbTabMoverColuna(b, i, -1)); }, style: { minHeight: 28, padding: '0 6px' } }, '◀'),
         tbH(TbBtn, { pequeno: true, rot: 'Mover a coluna ' + (c.n || (i + 1)) + ' para a direita', disabled: i === b.cols.length - 1, onClick: function () { on(tbTabMoverColuna(b, i, 1)); }, style: { minHeight: 28, padding: '0 6px' } }, '▶'));
     })),
+    autoVaz.length ? tbH('div', { 'data-colunas-vazias': '1', role: 'status', style: { background: T.surface, border: '2px solid ' + TB_ACENTO, borderRadius: 10, padding: '6px 10px', margin: '8px 0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+      tbH('span', { style: { fontWeight: 800, flex: 1, minWidth: 180 } }, autoVaz.length + (autoVaz.length === 1 ? ' coluna vazia não se imprime' : ' colunas vazias não se imprimem') + ' (' + autoVaz.map(function (i) { return b.cols[i].n || ('coluna ' + (i + 1)); }).join(', ') + ').'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { on(Object.assign({}, b, { cols: b.cols.map(function (c, i) { return autoVaz.indexOf(i) !== -1 ? Object.assign({}, c, { o: false }) : c; }) })); } }, 'Imprimir também')) : null,
     tbH('div', { style: { fontSize: 13, color: T.muted, fontWeight: 700, marginTop: 6 } }, 'Ocultar não apaga: as colunas ficam guardadas e podem voltar. Se não escolheres nenhuma, imprime-se a primeira.'),
     tbH('div', { style: { display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap', marginTop: 8 } },
       tbH('span', { style: { fontWeight: 800 } }, 'Letra: ' + tbPt(fsAtual) + ' pt' + (b.fs > 0 ? '' : ' (automática)')),
@@ -3374,7 +3490,7 @@ function TbGrelhaEstatica(p) {
   return tbH('table', { style: { borderCollapse: 'collapse', tableLayout: 'fixed', width: total, fontSize: 12, fontFamily: 'Arial, Helvetica, sans-serif' } },
     tbH('colgroup', null, p.colunas.map(function (c) { return tbH('col', { key: c, style: { width: tbGrLarg(b, c) } }); })),
     tbH('tbody', null, p.linhas.map(function (r) {
-      return tbH('tr', { key: r, 'data-r': r, style: b.rh[r] ? { height: b.rh[r] } : { height: TB_ALT_LIN } }, p.colunas.map(function (c) {
+      return tbH('tr', { key: r, 'data-r': r, style: p.alturas && p.alturas[r] ? { height: p.alturas[r] } : (b.rh[r] ? { height: b.rh[r] } : { height: TB_ALT_LIN }) }, p.colunas.map(function (c) {
         var f = tbGrFusao(b, r, c), props = { key: c };
         if (f && (f[0] !== r || f[1] !== c) && noSub(p.linhas, f[0]) && noSub(p.colunas, f[1])) return null;
         var cel = b.cells[tbCelKey(r, c)], v = calc(r, c);
@@ -3386,45 +3502,135 @@ function TbGrelhaEstatica(p) {
 }
 // Páginas A4 de uma folha de cálculo: mede as linhas (texto que quebra, células altas), parte por altura, repete o cabeçalho
 // em cada página e, se "ajustar a 1 página de largura", reduz a escala; se não, parte também por colunas.
+// Empacota linhas inteiras em páginas (sem cortar): hs = alturas, Hu = altura útil da página (já na escala).
+function tbEmpacota(hs, tituloH, h0, Hu, cab) {
+  var pags = [], cur = [], usado = tituloH;
+  hs.forEach(function (h, i) {
+    if (cur.length && usado + h > Hu) { pags.push(cur); cur = []; usado = 0; if (cab) { cur.push(0); usado += hs[0]; } }
+    if (!(cab && i === 0 && cur.length)) { cur.push(i); usado += h; }
+  });
+  if (cur.length) pags.push(cur);
+  return pags;
+}
+// Nº de páginas e escala. letra mínima legível ≈ 7 pt (escala 0,8 sobre a letra de 12 px); depois a maior escala que ainda cabe nesse nº de páginas.
+function tbPlanoCalc(hs, o) {
+  // o: { W, H, total, tituloH, cab, aj1, escMan, um, cortar }
+  var somaH = 0; hs.forEach(function (h) { somaH += h; });
+  var h0 = o.cab ? hs[0] : 0, sW = Math.min(1.6, o.W / Math.max(1, o.total)), sBaixo = Math.min(sW, 0.89);          // 0,89 × 12 px = 8 pt
+  if (o.escMan > 0) return { esc: o.escMan, tile: o.total * o.escMan > o.W + 0.5, somaH: somaH, h0: h0 };
+  if (!o.aj1) return { esc: 1, tile: o.total > o.W + 0.5, somaH: somaH, h0: h0 };
+  var esc;
+  if (o.cortar) {
+    var N = o.um ? 1 : 1, S = somaH + o.tituloH, capBaixo = o.H / sBaixo;
+    N = tbPagsMin(S, h0, capBaixo);
+    if (o.um && N > 1) N = N;            // "tudo numa página" não cabe com letra legível: fica o nº mínimo de páginas
+    esc = Math.min(sW, N * o.H / (S + (N - 1) * h0));
+    return { esc: Math.max(esc, Math.min(sW, 0.3)), tile: false, somaH: somaH, h0: h0, n: N };
+  }
+  var nBaixo = tbEmpacota(hs, o.tituloH, h0, o.H / sBaixo, o.cab).length, lo = sBaixo, hi = sW;
+  if (tbEmpacota(hs, o.tituloH, h0, o.H / hi, o.cab).length <= nBaixo) esc = hi;
+  else { for (var it = 0; it < 16; it++) { var mid = (lo + hi) / 2; if (tbEmpacota(hs, o.tituloH, h0, o.H / mid, o.cab).length <= nBaixo) lo = mid; else hi = mid; } esc = lo; }
+  return { esc: esc, tile: false, somaH: somaH, h0: h0, n: nBaixo };
+}
+// Larguras das colunas que enchem SEMPRE a largura útil: reparte-a pelo conteúdo (colunas de texto comprido ganham espaço → menos quebras → linhas baixas)
+// e escolhe a maior escala que mantém o MENOR nº de páginas com letra ≥ 8 pt. Devolve { coluna: px } (na escala 1).
+function tbAutoCw(b, calc, cols, linhas, pg) {
+  var PAD = TB_PAD_T, W = pg.w - 2 * PAD, H = pg.h - 2 * PAD, cwC = 12 * 0.6, lh = 15, pad = 7, tit = 48;
+  var M = linhas.map(function (r) { return cols.map(function (c) { var cel = b.cells[tbCelKey(r, c)]; return cel ? String(tbFmtValor(calc(r, c), cel.f) == null ? '' : tbFmtValor(calc(r, c), cel.f)) : ''; }); });
+  if (!M.length || M.length * cols.length > 4000) return null;
+  var LL = tbPrepM(M), LL0 = LL.slice(0, 1), cache = {};
+  var aval = function (s) { var k = Math.round(s * 100); if (cache[k]) return cache[k]; var ws = tbRepartirLargs(M, LL, W / s, cwC, lh, pad, 40), S = tbAltM(LL, ws, cwC, lh, pad, true), h0 = tbAltM(LL0, ws, cwC, lh, pad, true); return (cache[k] = { ws: ws, pags: tbPagsMin((S + tit) * s, h0 * s, H) }); };
+  var sMin = 0.89, nMin = aval(sMin).pags, melhor = aval(sMin);
+  for (var s = 1.6; s >= sMin - 1e-9; s -= 0.04) { var a = aval(s); if (a.pags <= nMin) { melhor = a; break; } }
+  var cw = {}; cols.forEach(function (c, k) { cw[c] = Math.round(melhor.ws[k] * 10) / 10; });
+  return cw;
+}
 function TbPaginasCalculo(p) {
-  var d = p.dados, b = null; d.blocos.forEach(function (x) { if (!b && x.tipo === 'grelha') b = x; });
-  var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  var d = p.dados, b0 = null; d.blocos.forEach(function (x) { if (!b0 && x.tipo === 'grelha') b0 = x; });
+  var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], PAD = TB_PAD_T;
   var _m = React.useState(null); var m = _m[0], setM = _m[1];
   var ref = React.useRef(null);
-  var calc = React.useMemo(function () { return b ? tbCalcular(b.cells) : null; }, [b && b.cells]);
-  var u = b ? tbGrUsado(b) : { r: -1, c: -1 }, linhas = b ? tbGrLinhasVisiveis(b, calc, u.r) : [], cols = []; for (var c = 0; c <= Math.max(0, u.c); c++) if (!(b && b.nao && b.nao[c])) cols.push(c);
-  if (!cols.length) cols.push(0);
-  var chave = b ? JSON.stringify([b.cells, b.cw, b.rh, b.merges, b.filtro, b.nao, pg.w, b.escMan, b.aj1]) : '';
+  var calc = React.useMemo(function () { return b0 ? tbCalcular(b0.cells) : null; }, [b0 && b0.cells]);
+  var colsBase = b0 ? tbGrColsMostradas(b0) : [0], linhasBase = b0 ? tbGrLinhasVisiveis(b0, calc, tbGrUsado(b0).r) : [];
+  var autoCw = React.useMemo(function () { return b0 && b0.aj1 && !(b0.escMan > 0) ? tbAutoCw(b0, calc, colsBase, linhasBase, pg) : null; }, [b0, calc, pg.w]);
+  var b = b0 && autoCw ? Object.assign({}, b0, { cw: Object.assign({}, b0.cw, autoCw) }) : b0;
+  var u = b ? tbGrUsado(b) : { r: -1, c: -1 }, linhas = b ? tbGrLinhasVisiveis(b, calc, u.r) : [], cols = b ? tbGrColsMostradas(b) : [0];
+  var chave = b ? JSON.stringify([b.cells, b.cw, b.rh, b.merges, b.filtro, b.nao, pg.w, b.escMan, b.aj1, b.um, b.ncortar, b.nencher, b.repCab, cols]) : '';
+  var infoRef = React.useRef(null);
+  React.useEffect(function () { if (p.onInfo && infoRef.current) p.onInfo(infoRef.current); });
   React.useLayoutEffect(function () {
     var t = ref.current; if (!t) return;
-    var hs = Array.prototype.map.call(t.querySelectorAll('tr[data-r]'), function (tr) { return tr.offsetHeight; });
+    var k = (t.getBoundingClientRect().width / (t.offsetWidth || 1)) || 1;         // escala dos antepassados (a pré-visualização reduzida)
+    var hs = Array.prototype.map.call(t.querySelectorAll('tr[data-r]'), function (tr) { return Math.ceil(tr.getBoundingClientRect().height / k * 100) / 100; });
     setM({ chave: chave, hs: hs });
   }, [chave]);
   if (!b) return null;
   var medidor = tbH('div', { key: 'medidor', ref: ref, 'aria-hidden': 'true', style: { position: 'absolute', left: -99999, top: 0, visibility: 'hidden' } }, tbH(TbGrelhaEstatica, { b: b, calc: calc, linhas: linhas, colunas: cols }));
   if (!m || m.chave !== chave) return tbH('div', { 'data-img-pendente': '1', className: 'tb-no-print', style: { padding: 12, color: '#555' } }, medidor, 'A preparar as páginas…');
-  var W = pg.w - 2 * TB_PAD, H = pg.h - 2 * TB_PAD, total = 0; cols.forEach(function (c) { total += tbGrLarg(b, c); });
-  var esc = tbEscalaCalc(b, pg.w, total), Hu = H / esc, tituloH = 48, paginas = [], cur = [], usado = tituloH;
-  var cab = b.repCab && linhas.length > 1 && linhas[0] === 0;
-  linhas.forEach(function (r, i) {
-    var h = m.hs[i] || TB_ALT_LIN;
-    if (cur.length && usado + h > Hu) { paginas.push(cur); cur = []; usado = 0; if (cab) { cur.push(linhas[0]); usado += m.hs[0] || TB_ALT_LIN; } }
-    cur.push(r); usado += h;
-  });
-  if (cur.length) paginas.push(cur);
-  var blocosCol = [], atual = [], w = 0;
-  var Wu = W / esc; if ((b.aj1 && !(b.escMan > 0)) || total <= Wu + 0.5) blocosCol = [cols]; else { cols.forEach(function (c) { var lw = tbGrLarg(b, c); if (atual.length && w + lw > Wu) { blocosCol.push(atual); atual = []; w = 0; } atual.push(c); w += lw; }); if (atual.length) blocosCol.push(atual); }
-  var sw = tbSemanaIso(d.data_doc), n = 0, out = [medidor];
-  blocosCol.forEach(function (bc, ci) {
-    paginas.forEach(function (rows, pi) {
-      n++;
-      out.push(tbH('div', { key: 'p' + n, className: 'tb-pag', 'data-pagina': n, style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxShadow: '0 4px 16px rgba(0,0,0,.4)', flexShrink: 0, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } },
-        tbH('div', { style: { position: 'absolute', left: TB_PAD, top: TB_PAD, width: Math.ceil(W / esc), transform: esc < 1 ? 'scale(' + esc + ')' : 'none', transformOrigin: 'top left' } },
-          ci === 0 && pi === 0 ? tbH('div', { style: { height: tituloH, fontFamily: 'Arial, Helvetica, sans-serif' } },
-            tbH('div', { style: { fontSize: 20, fontWeight: 900, lineHeight: 1.15 } }, d.titulo || ' '),
-            tbH('div', { style: { fontSize: 12, fontWeight: 700, marginTop: 2 } }, sw ? tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + ' · KW ' + sw.semana + '/' + sw.ano : '', d.etiqueta ? '  ·  ' + d.etiqueta : '')) : null,
-          tbH(TbGrelhaEstatica, { b: b, calc: calc, linhas: rows, colunas: bc }))));
+  var W = pg.w - 2 * PAD, H = pg.h - 2 * PAD, total = 0; cols.forEach(function (c) { total += tbGrLarg(b, c); });
+  var hs = linhas.map(function (r, i) { return m.hs[i] || TB_ALT_LIN; }), tituloH = 48, cab = !!(b.repCab && linhas.length > 1 && linhas[0] === 0), cortar = !b.ncortar, encher = !b.nencher;
+  var plano = tbPlanoCalc(hs, { W: W, H: H, total: total, tituloH: tituloH, cab: cab, aj1: b.aj1, escMan: b.escMan, um: b.um, cortar: cortar });
+  var esc = plano.esc, Hu = H / esc, h0 = plano.h0, somaH = plano.somaH, alturas = {}, paginas = [];
+  var blocosCol = [], atual = [], wcol = 0, Wu = W / esc;
+  if (!plano.tile) blocosCol = [cols]; else { cols.forEach(function (c) { var lw = tbGrLarg(b, c); if (atual.length && wcol + lw > Wu) { blocosCol.push(atual); atual = []; wcol = 0; } atual.push(c); wcol += lw; }); if (atual.length) blocosCol.push(atual); }
+  var janelas = null;          // modo "cortar linhas": janelas [a, a+cap) sobre a tabela inteira
+  if (cortar) {
+    var Nj = 1, e = 0;
+    while (Nj < 300 && (Nj * Hu - tituloH - (Nj - 1) * h0) < somaH - 0.5) Nj++;
+    if (encher) { var folga = Nj * Hu - tituloH - (Nj - 1) * h0 - somaH; e = Math.min(40, Math.max(0, folga / (linhas.length + (Nj - 1) * (cab ? 1 : 0)))); }
+    linhas.forEach(function (r, i) { alturas[r] = hs[i] + e; });
+    var h0e = h0 + (cab ? e : 0), a = 0; janelas = [];
+    for (var jn = 0; jn < Nj; jn++) { var head = jn === 0 ? tituloH : (cab ? h0e : 0), cap = Hu - head; janelas.push({ a: a, head: head, cap: cap }); a += cap; }
+    plano.n = Nj;
+  } else {
+    var pags = tbEmpacota(hs, tituloH, h0, Hu, cab);
+    if (pags.length > 1) {          // distribuir por igual: nunca uma última página só com uma linha
+      var alvoH = (somaH + tituloH + (pags.length - 1) * h0) / pags.length, np = [], cur = [], us = tituloH;
+      hs.forEach(function (h, i) {
+        if (cab && i === 0 && cur.length) return;
+        if (cur.length && np.length < pags.length - 1 && (us + h > Hu || Math.abs(us - alvoH) < Math.abs(us + h - alvoH))) { np.push(cur); cur = []; us = 0; if (cab) { cur.push(0); us += hs[0]; } }
+        cur.push(i); us += h;
+      });
+      if (cur.length) np.push(cur);
+      var ok = np.length <= pags.length && np.every(function (pl) { var t = 0; pl.forEach(function (i) { t += hs[i]; }); return t + (np.indexOf(pl) === 0 ? tituloH : 0) <= Hu + 0.5; });
+      if (ok) pags = np;
+    }
+    paginas = pags.map(function (pl, k) {
+      var usado = k === 0 ? tituloH : 0; pl.forEach(function (i) { usado += hs[i]; });
+      var ex = encher && pl.length ? Math.min(40, Math.max(0, (Hu - usado) / pl.length)) : 0, rowsH = {};
+      pl.forEach(function (i) { rowsH[linhas[i]] = hs[i] + ex; });
+      return { rows: pl.map(function (i) { return linhas[i]; }), alturas: rowsH };
     });
+    plano.n = paginas.length;
+  }
+  var nTotal = plano.n * blocosCol.length;
+  infoRef.current = { paginas: nTotal, pt: tbPt(12 * esc), esc: esc };
+  var sw = tbSemanaIso(d.data_doc), n = 0, out = [medidor];
+  var tituloEl = tbH('div', { style: { height: tituloH, fontFamily: 'Arial, Helvetica, sans-serif' } },
+    tbH('div', { style: { fontSize: 20, fontWeight: 900, lineHeight: 1.15 } }, d.titulo || ' '),
+    tbH('div', { style: { fontSize: 12, fontWeight: 700, marginTop: 2 } }, sw ? tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + ' · KW ' + sw.semana + '/' + sw.ano : '', d.etiqueta ? '  ·  ' + d.etiqueta : ''));
+  var caixa = function (conteudo) { return tbH('div', { style: { position: 'absolute', left: PAD, top: PAD, width: Math.ceil(W / esc), height: Math.ceil(H / esc), overflow: 'hidden', transform: esc !== 1 ? 'scale(' + esc + ')' : 'none', transformOrigin: 'top left' } }, conteudo); };
+  var folha = function (chaveP, numero, conteudo) { return tbH('div', { key: chaveP, className: 'tb-pag', 'data-pagina': numero, style: { width: pg.w, height: pg.h, background: '#fff', color: '#000', position: 'relative', overflow: 'hidden', boxShadow: '0 4px 16px rgba(0,0,0,.4)', flexShrink: 0, WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' } }, caixa(conteudo)); };
+  blocosCol.forEach(function (bc, ci) {
+    if (cortar) {
+      var tops = [], acc = 0; linhas.forEach(function (r, i) { tops.push(acc); acc += alturas[r]; });
+      janelas.forEach(function (jw, pi) {
+        n++;
+        var ri0 = 0; for (var q = 0; q < linhas.length; q++) { if (tops[q] + alturas[linhas[q]] > jw.a + 0.5) { ri0 = q; break; } }
+        var ri1 = ri0; for (var q2 = ri0; q2 < linhas.length; q2++) { if (tops[q2] < jw.a + jw.cap - 0.5) ri1 = q2; }
+        var visiveis = linhas.slice(ri0, ri1 + 1);
+        out.push(folha('p' + n, n, tbH(React.Fragment, null,
+          pi === 0 && ci === 0 ? tituloEl : null,
+          pi > 0 && cab ? tbH('div', { 'data-cab-tabela': '1', style: { position: 'absolute', left: 0, top: 0, width: '100%' } }, tbH(TbGrelhaEstatica, { b: b, calc: calc, linhas: [linhas[0]], colunas: bc, alturas: alturas })) : null,
+          tbH('div', { style: { position: 'absolute', left: 0, top: jw.head, width: '100%', height: Math.max(1, jw.cap), overflow: 'hidden' } },
+            tbH('div', { style: { position: 'absolute', left: 0, top: tops[ri0] - jw.a } }, tbH(TbGrelhaEstatica, { b: b, calc: calc, linhas: visiveis, colunas: bc, alturas: alturas }))))));
+      });
+    } else {
+      paginas.forEach(function (pgn, pi) {
+        n++;
+        out.push(folha('p' + n, n, tbH('div', null, ci === 0 && pi === 0 ? tituloEl : null, tbH(TbGrelhaEstatica, { b: b, calc: calc, linhas: pgn.rows, colunas: bc, alturas: pgn.alturas }))));
+      });
+    }
   });
   return tbH(React.Fragment, null, out);
 }
@@ -3432,8 +3638,8 @@ function TbPaginasCalculo(p) {
 function TbPaginasDoc(p) {
   var d = tbDadosFolha(p.doc), pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
   if (tbTemRico(d.blocos)) return tbH(TbPaginasRico, { dados: d });
-  if (tbTemFs(d.blocos)) return tbH(TbPaginasRico, { dados: tbDocParaFluxo(d) });
-  if (tbTipoFolha(d.blocos) === 'calculo') return tbH(TbPaginasCalculo, { dados: d });
+  if (tbUsaFluxo(d.blocos)) return tbH(TbPaginasRico, { dados: tbDocParaFluxo(d), onInfo: p.onInfo });
+  if (tbTipoFolha(d.blocos) === 'calculo') return tbH(TbPaginasCalculo, { dados: d, onInfo: p.onInfo });
   return tbH('div', { className: 'tb-pag', style: { width: pg.w, height: pg.h, boxShadow: '0 4px 16px rgba(0,0,0,.4)', flexShrink: 0, overflow: 'hidden' } }, tbH(TbFolha, { dados: d, semAviso: false }));
 }
 
@@ -3680,19 +3886,89 @@ function TbMeta(p) {
     tbH(TbSeg, { valor: d.orientacao, opcoes: [{ v: 'vertical', rot: 'Vertical' }, { v: 'horizontal', rot: 'Horizontal' }], onMudar: p.onOrientacao }),
     p.extra || null);
 }
+// Se a pré-visualização rebentar por qualquer razão, mostra uma mensagem visível (e regista o erro) em vez de ficar em branco.
+function TbLimite(props) { React.Component.call(this, props); this.state = { erro: null }; }
+TbLimite.prototype = Object.create(React.Component.prototype);
+TbLimite.prototype.constructor = TbLimite;
+TbLimite.getDerivedStateFromError = function (e) { return { erro: e }; };
+TbLimite.prototype.componentDidCatch = function (e) { console.error('[tabelas] pré-visualização:', e); };
+TbLimite.prototype.render = function () {
+  var e = this.state.erro, p = this.props;
+  if (!e) return p.children;
+  return tbH('div', { role: 'alert', style: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1700, background: '#7f1d1d', color: '#fff', padding: 20, overflow: 'auto', font: 'inherit' } },
+    tbH('div', { style: { fontSize: 20, fontWeight: 900, marginBottom: 8 } }, 'Não consegui abrir a pré-visualização'),
+    tbH('div', { style: { fontWeight: 700, marginBottom: 14 } }, String(e && e.message ? e.message : e)),
+    tbH('button', { type: 'button', onClick: p.onFechar, style: { minHeight: 46, padding: '8px 18px', borderRadius: 12, fontWeight: 800, fontSize: 16, border: '2px solid #fff', background: 'transparent', color: '#fff' } }, '✕ Fechar'));
+};
+// O ecrã grande vai para o <body> (portal): nenhum antepassado com transform/overflow o pode esconder ou cortar.
+function TbPortal(p) {
+  var alvo = typeof document !== 'undefined' ? document.body : null;
+  if (!alvo || !ReactDOM || typeof ReactDOM.createPortal !== 'function') { console.error('[tabelas] sem portal para a pré-visualização'); return p.children; }
+  return ReactDOM.createPortal(tbH('div', { className: 'tb-app tb-no-print-wrap' }, tbH(TbLimite, { onFechar: p.onFechar }, p.children)), alvo);
+}
+// Páginas à escala sem a propriedade CSS "zoom" (que mede mal e se comporta de forma diferente nos browsers móveis):
+// transform: scale com a largura e a altura calculadas. largura = largura natural das páginas (px).
+function TbEscalado(p) {
+  var ref = React.useRef(null), _h = React.useState(0), h = _h[0], setH = _h[1];
+  React.useLayoutEffect(function () {
+    var el = ref.current; if (!el) return;
+    var ler = function () { var x = el.offsetHeight; setH(function (a) { return Math.abs(a - x) > 0.5 ? x : a; }); };
+    ler();
+    var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(ler) : null; if (ro) ro.observe(el);
+    return function () { if (ro) ro.disconnect(); };
+  }, []);
+  return tbH('div', Object.assign({ className: 'tb-esc', style: { width: p.largura * p.zoom, height: h * p.zoom, overflow: 'hidden', margin: p.centrar ? '0 auto' : 0 } }, p.attrs || {}),
+    tbH('div', { ref: ref, style: { width: p.largura, transform: 'scale(' + p.zoom + ')', transformOrigin: '0 0', display: 'flex', flexDirection: 'column', gap: 14, alignItems: p.centrar ? 'center' : 'flex-start' } }, p.children));
+}
+// Conta as páginas que realmente estão no ecrã (as mesmas que saem na impressão).
+function tbUsaContagemPaginas(raizRef, dep) {
+  var _n = React.useState(0), n = _n[0], setN = _n[1];
+  React.useEffect(function () {
+    var ler = function () { var el = raizRef.current; if (el) { var c = el.querySelectorAll('.tb-pag').length; setN(function (a) { return a === c ? a : c; }); } };
+    ler(); var iv = setInterval(ler, 300);
+    return function () { clearInterval(iv); };
+  }, [dep]);
+  return n;
+}
+function tbRotuloPaginas(n, or) { return n + (n === 1 ? ' página' : ' páginas') + (or ? ' · ' + or : ''); }
 // Pré-visualização em ecrã inteiro, com zoom: são as mesmas páginas que saem na impressão.
-function TbVerGrande(p) {
+function TbVerGrande(p) { return tbH(TbPortal, { onFechar: p.onFechar }, tbH(TbVerGrandeInterno, p)); }
+function TbVerGrandeInterno(p) {
   var pg = TB_PAGE[p.doc.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], larg = tbUsaLargura();
   var _z = React.useState(0); var z = _z[0], setZ = _z[1];
-  var zoom = z || Math.min(1.5, (larg - 16) / pg.w);
-  return tbH('div', { className: 'tb-no-print', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pré-visualização grande', style: { position: 'fixed', inset: 0, zIndex: 1700, background: '#94a3b8', overflow: 'auto' } },
-    tbH('div', { style: { position: 'sticky', top: 0, zIndex: 2, background: '#1e293b', color: '#fff', padding: '8px 12px', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
-      tbH(TbBtn, { onClick: p.onFechar, tipo: 'primario' }, '✕ Fechar'),
-      tbH(TbBtn, { onClick: function () { setZ(Math.max(0.2, zoom * 0.8)); }, rot: 'Menos zoom' }, '−'),
-      tbH('span', { style: { fontWeight: 900, minWidth: 48, textAlign: 'center' } }, Math.round(zoom * 100) + '%'),
-      tbH(TbBtn, { onClick: function () { setZ(Math.min(3, zoom * 1.25)); }, rot: 'Mais zoom' }, '+'),
-      tbH(TbBtn, { onClick: function () { setZ(0); } }, 'Ajustar à largura')),
-    tbH('div', { style: { zoom: zoom, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start', padding: 8 } }, tbH(TbPaginasDoc, { doc: p.doc })));
+  var raiz = React.useRef(null), n = tbUsaContagemPaginas(raiz, p.doc);
+  var zoom = z || Math.min(1.5, (larg - 16) / pg.w), zRef = React.useRef(zoom); zRef.current = zoom;
+  var ajuste = React.useRef(null);
+  React.useLayoutEffect(function () {                  // depois de mudar o zoom, mantém o ponto sob os dedos no mesmo sítio
+    var a = ajuste.current, el = raiz.current; if (!a || !el) return;
+    el.scrollLeft = (a.sl + a.cx) * a.f - a.cx; el.scrollTop = (a.st + a.cy) * a.f - a.cy; ajuste.current = null;
+  });
+  React.useEffect(function () {                        // pinça com dois dedos (zoom); um dedo desloca (scroll nativo)
+    var el = raiz.current; if (!el) return;
+    var ini = null, dist = function (t) { var dx = t[0].clientX - t[1].clientX, dy = t[0].clientY - t[1].clientY; return Math.sqrt(dx * dx + dy * dy); };
+    var aoInicio = function (e) { if (e.touches.length === 2) ini = { d: dist(e.touches), z: zRef.current }; };
+    var aoMover = function (e) {
+      if (!ini || e.touches.length !== 2) return;
+      e.preventDefault();
+      var novo = Math.max(0.2, Math.min(3, ini.z * dist(e.touches) / ini.d)), r = el.getBoundingClientRect();
+      ajuste.current = { f: novo / zRef.current, sl: el.scrollLeft, st: el.scrollTop, cx: (e.touches[0].clientX + e.touches[1].clientX) / 2 - r.left, cy: (e.touches[0].clientY + e.touches[1].clientY) / 2 - r.top };
+      setZ(novo);
+    };
+    var aoFim = function (e) { if (e.touches.length < 2) ini = null; };
+    el.addEventListener('touchstart', aoInicio, { passive: true }); el.addEventListener('touchmove', aoMover, { passive: false }); el.addEventListener('touchend', aoFim); el.addEventListener('touchcancel', aoFim);
+    return function () { el.removeEventListener('touchstart', aoInicio); el.removeEventListener('touchmove', aoMover); el.removeEventListener('touchend', aoFim); el.removeEventListener('touchcancel', aoFim); };
+  }, []);
+  var rot = function (t, f, extra) { return tbH(TbBtn, Object.assign({ onClick: f, pequeno: true }, extra || {}), t); };
+  return tbH('div', { ref: raiz, className: 'tb-no-print', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Pré-visualização grande', style: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1700, background: '#94a3b8', overflow: 'auto', WebkitOverflowScrolling: 'touch', overscrollBehavior: 'contain', touchAction: 'pan-x pan-y' } },
+    tbH('div', { style: { position: 'sticky', top: 0, zIndex: 2, background: '#1e293b', color: '#fff', padding: '8px 10px', display: 'flex', gap: 6, alignItems: 'center', flexWrap: 'wrap' } },
+      rot('✕ Fechar', p.onFechar, { tipo: 'primario' }),
+      p.onImprimir ? rot('🖨 Imprimir', p.onImprimir, { tipo: 'primario' }) : null,
+      rot('−', function () { setZ(Math.max(0.2, zoom * 0.8)); }, { rot: 'Menos zoom' }),
+      tbH('span', { 'data-zoom': '1', style: { fontWeight: 900, minWidth: 44, textAlign: 'center' } }, Math.round(zoom * 100) + '%'),
+      rot('+', function () { setZ(Math.min(3, zoom * 1.25)); }, { rot: 'Mais zoom' }),
+      rot('↔ Ajustar à largura', function () { setZ(0); }),
+      tbH('span', { 'data-paginas': '1', style: { fontWeight: 800, fontSize: 14, flexBasis: '100%' } }, n ? tbRotuloPaginas(n, p.doc.orientacao === 'horizontal' ? 'horizontal' : 'vertical') : 'A preparar…')),
+    tbH('div', { style: { padding: 8, width: pg.w * zoom + 16 } }, tbH(TbEscalado, { largura: pg.w, zoom: zoom }, tbH(TbPaginasDoc, { doc: p.doc }))));
 }
 function TbBarraGuardar(p) {
   var dirty = JSON.stringify(p.dados) !== p.orig;
@@ -3752,16 +4028,16 @@ function TbEditorCalculo(p) {
     });
     mudaGrelha(Object.assign({}, b, { cw: cw }));
   };
-  var visCols = colsUsadas.filter(function (c) { return !(b.nao || {})[c]; }); if (!visCols.length) visCols = [0];
+  var vzG = tbGrVazias(b), visCols = tbGrColsMostradas(b), autoVazG = colsUsadas.filter(function (c) { return vzG[c] && (b.nao || {})[c] == null; });
   var totalVis = 0; visCols.forEach(function (c) { totalVis += tbGrLarg(b, c); });
   var pgC = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], escC = tbEscalaCalc(b, pgC.w, totalVis), ptC = tbPt(12 * escC);
   var ajustarA4 = function () { hist.current.passado.push(b); hist.current.futuro = []; var cw = Object.assign({}, b.cw), u = tbGrUsado(b); colsUsadas.forEach(function (c) { var m = 0; for (var r = 0; r <= u.r; r++) { var cel = b.cells[tbCelKey(r, c)]; if (!cel) continue; String(tbFmtValor(calcCols(r, c), cel.f) || '').split(/\r?\n/).forEach(function (l) { m = Math.max(m, l.length); }); } cw[c] = Math.max(48, Math.min(240, Math.round(m * 6.6 + 16))); }); mudaGrelha(Object.assign({}, b, { cw: cw, aj1: true, escMan: 0 })); };
   var mudaEsc = function (f) { mudaGrelha(Object.assign({}, b, { escMan: Math.max(0.3, Math.min(2.5, escC * f)) })); };
-  var horizSug = d.orientacao !== 'horizontal' && (visCols.length >= TB_COLUNAS_HORIZONTAL || ptC < 7);
+  var horizSug = d.orientacao !== 'horizontal' && (visCols.length >= TB_COLUNAS_HORIZONTAL || ptC < 8);
   var painelCols = tbH('details', { 'data-colunas': '1', open: colsUsadas.length >= TB_COLUNAS_HORIZONTAL, style: { flexBasis: '100%', background: T.surface2, borderRadius: 10, padding: '8px 10px' } },
-    tbH('summary', { style: { fontWeight: 900, cursor: 'pointer' } }, '🖨 Colunas a imprimir (' + colsUsadas.filter(function (c) { return !(b.nao || {})[c]; }).length + ' de ' + colsUsadas.length + ')'),
+    tbH('summary', { style: { fontWeight: 900, cursor: 'pointer' } }, '🖨 Colunas a imprimir (' + visCols.length + ' de ' + colsUsadas.length + ')'),
     tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' } },
-      tbH(TbBtn, { pequeno: true, onClick: function () { poeNao({}); } }, 'Todas'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { var n = {}; colsUsadas.forEach(function (c) { n[c] = false; }); poeNao(n); } }, 'Todas'),
       tbH(TbBtn, { pequeno: true, onClick: function () { var n = {}; colsUsadas.forEach(function (c) { n[c] = true; }); poeNao(n); } }, 'Nenhuma'),
       tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: ajustarA4, title: 'Largura pelo conteúdo, folha toda e a maior letra que cabe' }, '↔ Ajustar à A4'),
       tbH(TbBtn, { pequeno: true, onClick: larguraAuto, title: 'Ajusta a largura de cada coluna ao que lá está' }, 'Largura pelo conteúdo')),
@@ -3769,14 +4045,17 @@ function TbEditorCalculo(p) {
       tbH('span', { style: { fontWeight: 800 } }, 'Letra impressa ≈ ' + ptC + ' pt' + (b.escMan > 0 ? '' : ' (auto)')),
       tbH(TbBtn, { pequeno: true, rot: 'Letra mais pequena', onClick: function () { mudaEsc(0.9); } }, 'A−'), tbH(TbBtn, { pequeno: true, rot: 'Letra maior', onClick: function () { mudaEsc(1.1); } }, 'A+'),
       b.escMan > 0 ? tbH(TbBtn, { pequeno: true, onClick: function () { mudaGrelha(Object.assign({}, b, { escMan: 0 })); } }, 'Automática') : null),
-    ptC < 7 ? tbH('div', { role: 'status', style: { background: '#FDE047', color: '#1a1a1a', border: '2px solid #CA8A04', borderRadius: 10, padding: '6px 10px', fontWeight: 800, marginBottom: 6 } }, 'Letra pequena (' + ptC + ' pt): custa a ler. Oculta colunas' + (d.orientacao !== 'horizontal' ? ' ou muda para horizontal.' : '.')) : null,
+    autoVazG.length ? tbH('div', { 'data-colunas-vazias': '1', role: 'status', style: { background: T.surface, border: '2px solid ' + TB_ACENTO, borderRadius: 10, padding: '6px 10px', marginBottom: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
+      tbH('span', { style: { fontWeight: 800, flex: 1, minWidth: 180 } }, autoVazG.length + (autoVazG.length === 1 ? ' coluna vazia não se imprime' : ' colunas vazias não se imprimem') + ' (' + autoVazG.map(function (c) { return tbColLetra(c); }).join(', ') + ').'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { var n = Object.assign({}, b.nao || {}); autoVazG.forEach(function (c) { n[c] = false; }); poeNao(n); } }, 'Imprimir também')) : null,
+    ptC < 8 ? tbH('div', { role: 'status', style: { background: '#FDE047', color: '#1a1a1a', border: '2px solid #CA8A04', borderRadius: 10, padding: '6px 10px', fontWeight: 800, marginBottom: 6 } }, 'Letra pequena (' + ptC + ' pt, o mínimo é 8): custa a ler. Oculta colunas' + (d.orientacao !== 'horizontal' ? ' ou muda para horizontal.' : '.')) : null,
     horizSug ? tbH('div', { 'data-sugestao-horizontal': '1', style: { background: T.surface, border: '2px solid ' + TB_ACENTO, borderRadius: 10, padding: '6px 10px', marginBottom: 6, display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
       tbH('span', { style: { fontWeight: 800, flex: 1, minWidth: 180 } }, 'Esta folha fica melhor em horizontal. Mudar?'),
       tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { p.onDados({ orientacao: 'horizontal', blocos: d.blocos.map(function (x) { return x.id === b.id ? Object.assign({}, x, { orMan: true }) : x; }) }); } }, 'Mudar para horizontal')) : null,
     tbH('div', { style: { display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(170px, 1fr))', gap: 6 } }, colsUsadas.map(function (c) {
       return tbH('label', { key: c, style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, fontSize: 14 } },
-        tbH('input', { type: 'checkbox', checked: !(b.nao || {})[c], style: { width: 20, height: 20 }, 'aria-label': 'Imprimir a coluna ' + cabCol(c),
-          onChange: function (e) { var n = Object.assign({}, b.nao || {}); if (e.target.checked) delete n[c]; else n[c] = true; poeNao(n); } }), cabCol(c));
+        tbH('input', { type: 'checkbox', checked: !tbGrColOculta(b, c, vzG), style: { width: 20, height: 20 }, 'aria-label': 'Imprimir a coluna ' + cabCol(c),
+          onChange: function (e) { var n = Object.assign({}, b.nao || {}); n[c] = !e.target.checked; poeNao(n); } }), cabCol(c) + (vzG[c] && (b.nao || {})[c] == null ? ' (vazia)' : ''));
     })));
   var opcoes = tbH('div', { style: { display: 'flex', gap: 14, flexWrap: 'wrap', marginTop: 10 } }, painelCols,
     tbH('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 800 } }, tbH('input', { type: 'checkbox', checked: b.aj1, onChange: function (e) { mudaGrelha(Object.assign({}, b, { aj1: e.target.checked })); }, style: { width: 22, height: 22 }, 'aria-label': 'Ajustar a 1 página de largura' }), 'Ajustar a 1 página de largura'),
@@ -3786,14 +4065,14 @@ function TbEditorCalculo(p) {
     modo === 'd' ? tbH(TbBtn, { onClick: p.onImprimir }, '🖨 Imprimir') : null,
     modo === 'd' ? tbH(TbBtn, { onClick: p.onModelo }, '📑 Guardar como modelo') : null,
     tbH(TbBtn, { onClick: function () { fich.current.click(); } }, '📥 Importar .xlsx/.csv'), tbH(TbBtn, { onClick: exportar }, '📤 Exportar .xlsx'),
-    tbH(TbBtn, { onClick: function () { setPrevia(!previa); }, tipo: previa ? 'primario' : 'sec' }, '👁 Pré-visualizar impressão'),
+    tbH(TbBtn, { onClick: function () { setGrandeC(true); }, tipo: 'primario' }, '👁 Pré-visualizar impressão'),
     tbH(TbBtn, { onClick: function () { setGrandeC(true); } }, '⛶ Ver grande'),
     modo === 'd' ? tbH(TbBtn, { onClick: p.onConverter }, '📄 Converter em documento') : null,
     tbH(TbBtn, { disabled: p.nova, onClick: p.onDuplicar, title: p.nova ? 'Guarda primeiro' : '' }, '⧉ Duplicar'),
     tbH(TbBtn, { tipo: 'perigo', onClick: p.onApagar }, p.nova ? '🗑 Descartar' : '🗑 Apagar'),
     tbH('input', { ref: fich, type: 'file', accept: '.xlsx,.xls,.csv', 'aria-label': 'Importar ficheiro para a folha de cálculo', style: { display: 'none' }, onChange: function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importar(f); } }));
   return tbH('div', null,
-    tbH(TbBarraTopo, { titulo: (modo === 'd' ? (p.nova ? 'Nova folha de cálculo' : 'Editar folha de cálculo') : (p.nova ? 'Novo modelo (cálculo)' : 'Editar modelo (cálculo)')), onVoltar: p.onVoltar }),
+    tbH(TbBarraTopo, { titulo: (modo === 'd' ? (p.nova ? 'Nova folha de cálculo' : 'Editar folha de cálculo') : (p.nova ? 'Novo modelo (cálculo)' : 'Editar modelo (cálculo)')), onVoltar: p.onVoltar, direita: tbH(TbBtn, { pequeno: true, tipo: 'primario', rot: 'Ver como sai impresso', onClick: function () { setGrandeC(true); } }, '👁 Ver como sai impresso') }),
     tbH('div', { style: { padding: 12, paddingBottom: 110, maxWidth: 1400, margin: '0 auto' } },
       modo === 'd' && p.estadoDoc === 'alterada' ? tbH('div', { style: { background: T.red, color: '#fff', borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Alterada depois de impressa — volta a contar como por imprimir.') : null,
       p.recuperado ? tbH('div', { style: { background: TB_ACENTO, color: TB_ACENTO_TXT, borderRadius: 10, padding: '8px 12px', fontWeight: 800, marginBottom: 12 } }, 'Rascunho recuperado deste aparelho. Ainda não está guardado na base.') : null,
@@ -3802,8 +4081,8 @@ function TbEditorCalculo(p) {
       tbH(TbGrelha, { key: b.id, bloco: b, hist: hist, onChange: mudaGrelha, onAviso: p.onAviso }),
       previa ? tbH('div', { 'data-previa': '1', style: { marginTop: 16 } },
         tbH('div', { style: { fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', marginBottom: 6 } }, 'Pré-visualização de impressão · A4 ' + (d.orientacao === 'horizontal' ? 'horizontal' : 'vertical')),
-        tbH('div', { style: { zoom: Math.min(1, larguraPrev / pg.w), display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' } }, tbH(TbPaginasCalculo, { dados: d }))) : null),
-    grandeC ? tbH(TbVerGrande, { doc: d, onFechar: function () { setGrandeC(false); } }) : null,
+        tbH(TbEscalado, { largura: pg.w, zoom: Math.min(1, larguraPrev / pg.w) }, tbH(TbPaginasCalculo, { dados: d }))) : null),
+    grandeC ? tbH(TbVerGrande, { doc: d, onImprimir: modo === 'd' ? function () { setGrandeC(false); p.onImprimir(); } : null, onFechar: function () { setGrandeC(false); } }) : null,
     tbH(TbBarraGuardar, { dados: d, orig: p.orig, nova: p.nova, guardadoEm: p.guardadoEm, ocupado: p.ocupado, onGuardar: p.onGuardar }));
 }
 
@@ -3868,16 +4147,16 @@ function TbEditor(p) {
     tbH('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 6, flexWrap: 'wrap' } },
       tbH('div', { style: { fontSize: 13, fontWeight: 800, color: T.muted, textTransform: 'uppercase', flex: 1 } }, 'Pré-visualização A4 ' + (d.orientacao === 'horizontal' ? 'horizontal' : 'vertical')),
       tbH(TbBtn, { pequeno: true, onClick: function () { setGrande(true); } }, '⛶ Ver grande')),
-    tbTemFs(dadosPrev.blocos)
-      ? tbH('div', { 'data-previa-fluxo': '1', style: { zoom: larguraPrev / TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'].w, display: 'flex', flexDirection: 'column', gap: 14, alignItems: 'flex-start' } }, tbH(TbPaginasDoc, { doc: dadosPrev }))
+    tbUsaFluxo(dadosPrev.blocos)
+      ? tbH(TbEscalado, { attrs: { 'data-previa-fluxo': '1' }, largura: TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'].w, zoom: larguraPrev / TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'].w }, tbH(TbPaginasDoc, { doc: dadosPrev }))
       : tbH(TbFolhaMini, { dados: dadosPrev, largura: larguraPrev }));
   return tbH('div', null,
-    tbH(TbBarraTopo, { titulo: modo === 'd' ? (p.nova ? 'Nova folha' : 'Editar folha') : (p.nova ? 'Novo modelo' : 'Editar modelo'), onVoltar: p.onVoltar }),
+    tbH(TbBarraTopo, { titulo: modo === 'd' ? (p.nova ? 'Nova folha' : 'Editar folha') : (p.nova ? 'Novo modelo' : 'Editar modelo'), onVoltar: p.onVoltar, direita: tbH(TbBtn, { pequeno: true, tipo: 'primario', rot: 'Ver como sai impresso', onClick: function () { setGrande(true); } }, '👁 Ver como sai impresso') }),
     estreito ? tbH('div', { className: 'tb-no-print', style: { padding: '10px 12px 0' } }, tbH(TbSeg, { valor: sep, opcoes: [{ v: 'editar', rot: '✏️ Editar' }, { v: 'previa', rot: '👁 Pré-visualizar' }], onMudar: setSep })) : null,
     tbH('div', { style: { display: 'flex', gap: 16, padding: 12, alignItems: 'flex-start', justifyContent: 'center', paddingBottom: 110 } },
       (!estreito || sep === 'editar') ? form : null,
       (!estreito || sep === 'previa') ? previa : null),
-    grande ? tbH(TbVerGrande, { doc: dadosPrev, onFechar: function () { setGrande(false); } }) : null,
+    grande ? tbH(TbVerGrande, { doc: dadosPrev, onImprimir: modo === 'd' ? function () { setGrande(false); p.onImprimir(); } : null, onFechar: function () { setGrande(false); } }) : null,
     tbH('div', { className: 'tb-no-print', style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60, background: T.bg, borderTop: tbBorda(), padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'center' } },
       tbH('div', { style: { flex: 1, fontSize: 14, fontWeight: 800, color: dirty || p.nova ? T.orange : T.green } },
         p.nova ? 'Ainda não guardada' : dirty ? 'Alterações por guardar' : (p.guardadoEm ? 'Guardado às ' + tbPad(p.guardadoEm.getHours()) + ':' + tbPad(p.guardadoEm.getMinutes()) : 'Sem alterações')),
@@ -3894,23 +4173,25 @@ function TbEstadoChip(p) {
 function TbCartao(p) {
   var d = p.doc, w = tbSemanaIso(d.data_doc), a = p.acoes;
   var atrasada = d.imprimir_ate && tbPorImprimir(d) && d.imprimir_ate < tbHoje();
-  return tbH('div', { 'data-doc': d.id, 'data-tipo': tbTipoFolha(d.blocos), style: { display: 'flex', gap: 10, background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
-    tbH('label', { style: { display: 'flex', alignItems: 'flex-start', paddingTop: 2 }, title: 'Marcar para a fila de impressão' },
-      tbH('input', { type: 'checkbox', checked: !!p.marcada, onChange: function (e) { p.onMarcar(d.id, e.target.checked); }, 'aria-label': 'Marcar «' + (d.titulo || 'Sem título') + '» para imprimir', style: { width: 26, height: 26 } })),
-    tbH('div', { onClick: function () { a.abrir(d); }, style: { cursor: 'pointer' } }, tbH(TbFolhaMini, { dados: tbDadosFolha(d), largura: 76, altura: 106, semAviso: true, semImagens: true })),
-    tbH('div', { style: { flex: 1, minWidth: 0 } },
-      tbH('div', { onClick: function () { a.abrir(d); }, style: { fontSize: 17, fontWeight: 900, cursor: 'pointer', wordBreak: 'break-word' } }, tbIconeTipo(d.blocos) + ' ' + (d.titulo || 'Sem título')),
-      tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, margin: '2px 0 6px' } }, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana + '/' + w.ano : '')),
-      tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginBottom: 8 } },
-        tbH(TbEstadoChip, { doc: d }),
-        d.etiqueta ? tbH(TbChip, null, '🏷 ' + d.etiqueta) : null,
-        d.imprimir_ate ? tbH(TbChip, atrasada ? { fundo: T.red, cor: '#fff' } : null, (atrasada ? 'Atrasada · ' : '') + 'imprimir até ' + tbFmtCurto(d.imprimir_ate)) : null),
-      tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
-        tbH(TbBtn, { pequeno: true, onClick: function () { a.abrir(d); } }, '✏️ Editar'),
-        tbH(TbBtn, { pequeno: true, onClick: function () { a.imprimir([d.id]); } }, '🖨 Imprimir'),
-        tbH(TbBtn, { pequeno: true, onClick: function () { a.duplicar(d); } }, '⧉ Duplicar'),
-        tbH(TbBtn, { pequeno: true, onClick: function () { a.data(d); } }, '📅 Data'),
-        tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { a.apagar(d); } }, '🗑 Apagar'))));
+  return tbH('div', { 'data-doc': d.id, 'data-tipo': tbTipoFolha(d.blocos), style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
+    tbH('div', { style: { display: 'flex', gap: 10, alignItems: 'flex-start', marginBottom: 8 } },
+      tbH('label', { style: { display: 'flex', alignItems: 'flex-start', paddingTop: 2 }, title: 'Marcar para a fila de impressão' },
+        tbH('input', { type: 'checkbox', checked: !!p.marcada, onChange: function (e) { p.onMarcar(d.id, e.target.checked); }, 'aria-label': 'Marcar «' + (d.titulo || 'Sem título') + '» para imprimir', style: { width: 26, height: 26 } })),
+      tbH('div', { style: { flex: 1, minWidth: 0 } },
+        tbH('div', { onClick: function () { a.abrir(d); }, style: { fontSize: 17, fontWeight: 900, cursor: 'pointer', wordBreak: 'break-word' } }, tbIconeTipo(d.blocos) + ' ' + (d.titulo || 'Sem título')),
+        tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, marginTop: 2 } }, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana + '/' + w.ano : '')))),
+    tbH(TbMiniatura, { dados: tbDadosFolha(d), titulo: d.titulo, onVer: function () { a.ver(d); } }),
+    tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' } },
+      tbH(TbEstadoChip, { doc: d }),
+      d.etiqueta ? tbH(TbChip, null, '🏷 ' + d.etiqueta) : null,
+      d.imprimir_ate ? tbH(TbChip, atrasada ? { fundo: T.red, cor: '#fff' } : null, (atrasada ? 'Atrasada · ' : '') + 'imprimir até ' + tbFmtCurto(d.imprimir_ate)) : null),
+    tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+      tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { a.ver(d); } }, '👁 Ver'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { a.abrir(d); } }, '✏️ Editar'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { a.imprimir([d.id]); } }, '🖨 Imprimir'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { a.duplicar(d); } }, '⧉ Duplicar'),
+      tbH(TbBtn, { pequeno: true, onClick: function () { a.data(d); } }, '📅 Data'),
+      tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { a.apagar(d); } }, '🗑 Apagar')));
 }
 function TbLista(p) {
   if (!p.docs.length) return tbH('div', { style: { color: T.muted, fontWeight: 700, padding: '10px 2px' } }, p.vazio || 'Nada aqui.');
@@ -4044,7 +4325,11 @@ function TbImpressao(p) {
   var _g = React.useState(grupos.length === 1 ? 0 : -1); var gi = _g[0], setGi = _g[1];
   var _z = React.useState(1); var zoom = _z[0], setZoom = _z[1];
   var _q = React.useState(false); var perg = _q[0], setPerg = _q[1];
-  var iniciou = React.useRef(false);
+  var iniciou = React.useRef(false), raiz = React.useRef(null), _inf = React.useState({}), infos = _inf[0], setInfos = _inf[1];
+  var _rd = React.useState(function () { try { return localStorage.getItem('tb_rodar') === '1'; } catch (e) { return false; } }), rodar = _rd[0], setRodar = _rd[1];
+  var poeRodar = function (v) { setRodar(v); try { localStorage.setItem('tb_rodar', v ? '1' : '0'); } catch (e) { console.error('[tabelas] guardar a opção de rodar:', e); } };
+  var recebeInfo = function (id) { return function (i) { setInfos(function (a) { var o = a[id]; if (o && o.paginas === i.paginas && o.pt === i.pt) return a; var n = Object.assign({}, a); n[id] = i; return n; }); }; };
+  var nPag = tbUsaContagemPaginas(raiz, gi);
   var g = gi >= 0 && gi < grupos.length ? grupos[gi] : null;
   var pg = TB_PAGE[g ? g.or : 'vertical'];
   React.useEffect(function () {
@@ -4060,8 +4345,7 @@ function TbImpressao(p) {
     if (g && g.docs.length === 1) document.title = 'Tabelas_' + (g.docs[0].data_doc || '') + '_' + String(g.docs[0].titulo || 'folha').replace(/[^A-Za-z0-9_-]+/g, '_').slice(0, 40);
     return function () { document.title = original; };
   }, [gi]);
-  var temImagens = !!g && g.docs.some(function (d) { return tbCaminhosImagens(tbNormBlocos(d.blocos)).length > 0 || tbTipoFolha(d.blocos) === 'calculo'; });
-  var raiz = React.useRef(null);
+  var temImagens = !!g && g.docs.length > 0;        // espera sempre pelas páginas medidas e pelas imagens
   var _io = React.useState(function () { return !p.docs.some(function (d) { return tbCaminhosImagens(tbNormBlocos(d.blocos)).length > 0 || tbTipoFolha(d.blocos) === 'calculo'; }); }); var imgsOk = _io[0], setImgsOk = _io[1];
   var _ie = React.useState(false); var imgsErro = _ie[0], setImgsErro = _ie[1];
   // Só se pode imprimir quando todas as imagens já carregaram (senão saíam folhas em branco).
@@ -4078,7 +4362,16 @@ function TbImpressao(p) {
     }, 200);
     return function () { clearInterval(iv); };
   }, [gi, temImagens]);
-  var imprimir = function () { iniciou.current = true; window.print(); };
+  var imprimir = function () {
+    iniciou.current = true;
+    // O @page vai para o <head> só durante a impressão (e sai depois): é o que diz ao navegador/Android a orientação.
+    var st = document.createElement('style'); st.setAttribute('data-tb-pagina', '1');
+    st.textContent = '@page{size:A4 ' + (g.or === 'horizontal' && !rodar ? 'landscape' : 'portrait') + ';margin:0}';
+    document.head.appendChild(st);
+    var limpa = function () { window.removeEventListener('afterprint', limpa); if (st.parentNode) st.parentNode.removeChild(st); };
+    window.addEventListener('afterprint', limpa); setTimeout(limpa, 120000);
+    try { window.print(); } catch (e) { console.error('[tabelas] imprimir:', e); limpa(); }
+  };
   if (!grupos.length) return tbH('div', null, tbH(TbBarraTopo, { titulo: 'Imprimir', onVoltar: p.onFechar }), tbH('div', { style: { padding: 16, fontWeight: 800 } }, 'Não há folhas para imprimir.'));
   if (!g) {
     return tbH('div', null,
@@ -4094,16 +4387,18 @@ function TbImpressao(p) {
         })));
   }
   var todasImpressas = g.docs.every(function (d) { return tbEstado(d) === 'impresso'; });
-  return tbH('div', { ref: raiz, className: 'tb-impr', style: { background: '#94a3b8', minHeight: '100vh' } },
-    tbH('style', null, '@media print{@page{size:A4 ' + (g.or === 'horizontal' ? 'landscape' : 'portrait') + ';margin:0}html,body{margin:0 !important;padding:0 !important;background:#fff !important}.tb-no-print{display:none !important}.tb-impr{background:#fff !important;min-height:0 !important}.tb-folhas{zoom:1 !important;padding:0 !important}.tb-pag{margin:0 !important;box-shadow:none !important;page-break-after:always;break-after:page}.tb-pag:last-child{page-break-after:auto;break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}'),
+  return tbH('div', { ref: raiz, className: 'tb-impr' + (rodar && g.or === 'horizontal' ? ' tb-rodar' : ''), style: { background: '#94a3b8', minHeight: '100vh' } },
+    tbH('style', null, '@media print{@page{size:A4 ' + (g.or === 'horizontal' && !rodar ? 'landscape' : 'portrait') + ';margin:0}html,body{margin:0 !important;padding:0 !important;background:#fff !important}.tb-no-print{display:none !important}.tb-impr{background:#fff !important;min-height:0 !important}.tb-folhas{padding:0 !important}.tb-esc{width:auto !important;height:auto !important;overflow:visible !important;margin:0 !important}.tb-esc>div{transform:none !important;width:auto !important;gap:0 !important;display:block !important}.tb-pag{margin:0 !important;box-shadow:none !important;page-break-after:always;break-after:page}.tb-pag:last-child{page-break-after:auto;break-after:auto}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}}'+
+      // «Rodar para papel vertical»: para quando o sistema (p. ex. o Android) ignora o @page e imprime sempre em papel vertical: a folha horizontal vai rodada dentro da página, com o mesmo layout da pré-visualização.
+      '@media print{.tb-rodar .tb-pag[style*="width: 1122px"]{margin:0 -329px 329px 0 !important;transform-origin:0 0 !important;transform:translate(793px,0) rotate(90deg) !important}}'),
     tbH('div', { className: 'tb-no-print', style: { position: 'sticky', top: 0, zIndex: 50, background: '#1e293b', color: '#fff', padding: '10px 12px', display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
       tbH(TbBtn, { rot: 'Voltar', onClick: function () { if (grupos.length > 1) setGi(-1); else p.onFechar(); } }, '←'),
-      tbH('div', { style: { fontWeight: 900, flex: 1, minWidth: 120 } }, 'Imprimir · ' + g.docs.length + (g.docs.length === 1 ? ' folha' : ' folhas') + ' · ' + g.or),
+      tbH('div', { 'data-paginas': '1', style: { fontWeight: 900, flex: 1, minWidth: 120 } }, 'Imprimir · ' + (nPag ? tbRotuloPaginas(nPag) : 'a preparar…') + ' · ' + g.or + (function () { var m = 0, t = []; g.docs.forEach(function (d) { var i = infos[d.id]; if (i && i.pt) t.push(i.pt); }); if (t.length) m = Math.min.apply(null, t); return m ? ' · letra ' + m + ' pt' : ''; })()),
       imgsErro ? tbH('span', { role: 'alert', style: { color: '#fecaca', fontWeight: 800 } }, 'Não consegui carregar todas as imagens') : (!imgsOk ? tbH('span', { style: { fontWeight: 800 } }, 'A carregar imagens…') : null),
+      g.or === 'horizontal' ? tbH('label', { title: 'Marca se o telemóvel/impressora insiste em papel vertical: a folha horizontal vai rodada dentro da página vertical', style: { display: 'flex', alignItems: 'center', gap: 6, fontWeight: 800, fontSize: 14 } }, tbH('input', { type: 'checkbox', checked: rodar, onChange: function (e) { poeRodar(e.target.checked); }, style: { width: 20, height: 20 }, 'aria-label': 'Rodar para papel vertical' }), '↻ Papel vertical') : null,
       tbH(TbBtn, { tipo: 'primario', disabled: !imgsOk, onClick: imprimir }, '🖨 Imprimir'),
       tbH(TbBtn, { disabled: todasImpressas, onClick: function () { setPerg(true); } }, todasImpressas ? '✓ Marcadas' : '✓ Marcar como impresso')),
-    tbH('div', { className: 'tb-folhas', style: { zoom: zoom, padding: 8, display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 } },
-      g.docs.map(function (d) { return tbH(TbPaginasDoc, { key: d.id, doc: d }); })),
+    tbH('div', { className: 'tb-folhas', style: { padding: 8 } }, tbH(TbEscalado, { largura: pg.w, zoom: zoom, centrar: true }, g.docs.map(function (d) { return tbH(TbPaginasDoc, { key: d.id, doc: d, onInfo: recebeInfo(d.id) }); }))),
     perg ? tbH(TbDialogo, { titulo: 'Marcar como impresso?', texto: g.docs.length === 1 ? 'A folha «' + (g.docs[0].titulo || 'Sem título') + '» foi impressa?' : 'Marcar as ' + g.docs.length + ' folhas ' + g.or + 's como impressas?',
       botoes: [{ rot: 'Sim, marcar como impresso', tipo: 'primario', fn: function () { setPerg(false); p.onMarcar(g.docs.map(function (d) { return d.id; })); } }, { rot: 'Ainda não', tipo: 'sec', fn: function () { setPerg(false); } }] }) : null);
 }
@@ -4137,6 +4432,7 @@ function TabelasApp(props) {
   var urlsRef = React.useRef(urlsMap); urlsRef.current = urlsMap;
   var _ie = React.useState(null); var imgEd = _ie[0], setImgEd = _ie[1];
   var ricoApiRef = React.useRef(null), imgsSessaoRef = React.useRef({});
+  var _vd = React.useState(''); var verDoc = _vd[0], setVerDoc = _vd[1];
   var _en = React.useState(null); var entrada = _en[0], setEntrada = _en[1];
   var entradaRef = React.useRef(null); entradaRef.current = entrada;
 
@@ -4185,6 +4481,7 @@ function TabelasApp(props) {
   var ctxUrls = {}; Object.keys(urlsMap).forEach(function (k) { ctxUrls[k] = urlsMap[k].url; });
   var caminhosPrecisos = [];
   if (ecra === 'editor' && editor && editor.modo === 'd') caminhosPrecisos = tbCaminhosImagens(editor.dados.blocos);
+  else if (verDoc) docs.forEach(function (x) { if (x.id === verDoc) caminhosPrecisos = tbCaminhosImagens(tbNormBlocos(x.blocos)); });
   else if (ecra === 'impressao') imprIds.forEach(function (id) { docs.forEach(function (x) { if (x.id === id) caminhosPrecisos = caminhosPrecisos.concat(tbCaminhosImagens(tbNormBlocos(x.blocos))); }); });
   var chavePrecisos = caminhosPrecisos.join('|');
   React.useEffect(function () {
@@ -4877,7 +5174,7 @@ function TabelasApp(props) {
       { rot: 'Ficar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
   };
 
-  var acoes = { abrir: function (d) { abrirDoc(d, ecra); }, imprimir: function (ids) { abrirImpressao(ids, ecra); }, duplicar: duplicarDoc, data: mudarData, apagar: function (d) { apagarItem('d', d, null); } };
+  var acoes = { ver: function (d) { setVerDoc(d.id); }, abrir: function (d) { abrirDoc(d, ecra); }, imprimir: function (ids) { abrirImpressao(ids, ecra); }, duplicar: duplicarDoc, data: mudarData, apagar: function (d) { apagarItem('d', d, null); } };
   var nSel = Object.keys(sel).length;
   var selDocs = Object.keys(sel).filter(function (id) { return docs.some(function (d) { return d.id === id; }); });
 
@@ -4950,6 +5247,7 @@ function TabelasApp(props) {
     conteudo,
     mostraBarraSel ? tbH(TbBarraSel, { n: selDocs.length, onImprimir: function () { abrirImpressao(selDocs, ecra); }, onLimpar: function () { setSel({}); } }) : null,
     modal ? tbH(TbDialogo, { key: modal.titulo + (modal.texto || ''), titulo: modal.titulo, texto: modal.texto, campos: modal.campos, botoes: modal.botoes }) : null,
+    verDoc ? (function () { var rowV = null; docs.forEach(function (x) { if (x.id === verDoc) rowV = x; }); return rowV ? tbH(TbVerGrande, { doc: tbDadosFolha(rowV), onImprimir: function () { var id = verDoc; setVerDoc(''); abrirImpressao([id], ecra); }, onFechar: function () { setVerDoc(''); } }) : null; })() : null,
     imgEd ? tbH(TbEditorImagemModal, { blob: imgEd.blob, onCancelar: function () { setImgEd(null); }, onGuardar: guardarImagemEditada }) : null));
 }
 
