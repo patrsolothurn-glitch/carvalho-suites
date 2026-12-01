@@ -3012,7 +3012,7 @@ function TbEditorWord(p) {
     modo === 'd' ? tbH(TbBtn, { onClick: p.onImprimir }, '🖨 Imprimir') : null,
     modo === 'd' ? tbH(TbBtn, { onClick: p.onModelo }, '📑 Guardar como modelo') : null,
     tbH(TbBtn, { onClick: function () { fich.current.click(); } }, '📥 Importar .docx'), tbH(TbBtn, { onClick: p.onExportarDocx }, '📤 Exportar .docx'),
-    tbH(TbBtn, { onClick: function () { setPrevia(!previa); }, tipo: previa ? 'primario' : 'sec' }, '👁 Pré-visualizar páginas'),
+    tbH(TbBtn, { onClick: function () { setGrandeW(true); }, tipo: 'primario' }, '👁 Pré-visualizar páginas'),
     tbH(TbBtn, { onClick: function () { setGrandeW(true); } }, '⛶ Ver grande'),
     modo === 'd' ? tbH(TbBtn, { onClick: p.onConverterCalculo }, '📊 Tabelas → folha de cálculo') : null,
     tbH(TbBtn, { disabled: p.nova, onClick: p.onDuplicar, title: p.nova ? 'Guarda primeiro' : '' }, '⧉ Duplicar'),
@@ -3699,6 +3699,26 @@ function TbMeta(p) {
     tbH(TbSeg, { valor: d.orientacao, opcoes: [{ v: 'vertical', rot: 'Vertical' }, { v: 'horizontal', rot: 'Horizontal' }], onMudar: p.onOrientacao }),
     p.extra || null);
 }
+// Se a pré-visualização rebentar por qualquer razão, mostra uma mensagem visível (e regista o erro) em vez de ficar em branco.
+function TbLimite(props) { React.Component.call(this, props); this.state = { erro: null }; }
+TbLimite.prototype = Object.create(React.Component.prototype);
+TbLimite.prototype.constructor = TbLimite;
+TbLimite.getDerivedStateFromError = function (e) { return { erro: e }; };
+TbLimite.prototype.componentDidCatch = function (e) { console.error('[tabelas] pré-visualização:', e); };
+TbLimite.prototype.render = function () {
+  var e = this.state.erro, p = this.props;
+  if (!e) return p.children;
+  return tbH('div', { role: 'alert', style: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 1700, background: '#7f1d1d', color: '#fff', padding: 20, overflow: 'auto', font: 'inherit' } },
+    tbH('div', { style: { fontSize: 20, fontWeight: 900, marginBottom: 8 } }, 'Não consegui abrir a pré-visualização'),
+    tbH('div', { style: { fontWeight: 700, marginBottom: 14 } }, String(e && e.message ? e.message : e)),
+    tbH('button', { type: 'button', onClick: p.onFechar, style: { minHeight: 46, padding: '8px 18px', borderRadius: 12, fontWeight: 800, fontSize: 16, border: '2px solid #fff', background: 'transparent', color: '#fff' } }, '✕ Fechar'));
+};
+// O ecrã grande vai para o <body> (portal): nenhum antepassado com transform/overflow o pode esconder ou cortar.
+function TbPortal(p) {
+  var alvo = typeof document !== 'undefined' ? document.body : null;
+  if (!alvo || !ReactDOM || typeof ReactDOM.createPortal !== 'function') { console.error('[tabelas] sem portal para a pré-visualização'); return p.children; }
+  return ReactDOM.createPortal(tbH('div', { className: 'tb-app tb-no-print-wrap' }, tbH(TbLimite, { onFechar: p.onFechar }, p.children)), alvo);
+}
 // Páginas à escala sem a propriedade CSS "zoom" (que mede mal e se comporta de forma diferente nos browsers móveis):
 // transform: scale com a largura e a altura calculadas. largura = largura natural das páginas (px).
 function TbEscalado(p) {
@@ -3725,7 +3745,8 @@ function tbUsaContagemPaginas(raizRef, dep) {
 }
 function tbRotuloPaginas(n, or) { return n + (n === 1 ? ' página' : ' páginas') + (or ? ' · ' + or : ''); }
 // Pré-visualização em ecrã inteiro, com zoom: são as mesmas páginas que saem na impressão.
-function TbVerGrande(p) {
+function TbVerGrande(p) { return tbH(TbPortal, { onFechar: p.onFechar }, tbH(TbVerGrandeInterno, p)); }
+function TbVerGrandeInterno(p) {
   var pg = TB_PAGE[p.doc.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], larg = tbUsaLargura();
   var _z = React.useState(0); var z = _z[0], setZ = _z[1];
   var raiz = React.useRef(null), n = tbUsaContagemPaginas(raiz, p.doc);
@@ -3854,7 +3875,7 @@ function TbEditorCalculo(p) {
     modo === 'd' ? tbH(TbBtn, { onClick: p.onImprimir }, '🖨 Imprimir') : null,
     modo === 'd' ? tbH(TbBtn, { onClick: p.onModelo }, '📑 Guardar como modelo') : null,
     tbH(TbBtn, { onClick: function () { fich.current.click(); } }, '📥 Importar .xlsx/.csv'), tbH(TbBtn, { onClick: exportar }, '📤 Exportar .xlsx'),
-    tbH(TbBtn, { onClick: function () { setPrevia(!previa); }, tipo: previa ? 'primario' : 'sec' }, '👁 Pré-visualizar impressão'),
+    tbH(TbBtn, { onClick: function () { setGrandeC(true); }, tipo: 'primario' }, '👁 Pré-visualizar impressão'),
     tbH(TbBtn, { onClick: function () { setGrandeC(true); } }, '⛶ Ver grande'),
     modo === 'd' ? tbH(TbBtn, { onClick: p.onConverter }, '📄 Converter em documento') : null,
     tbH(TbBtn, { disabled: p.nova, onClick: p.onDuplicar, title: p.nova ? 'Guarda primeiro' : '' }, '⧉ Duplicar'),
