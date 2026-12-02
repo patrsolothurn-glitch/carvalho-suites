@@ -3158,6 +3158,7 @@ function TbAviso(p) {
   var fundo = erro ? T.red : (p.aviso.tipo === 'ok' ? T.green : TB_ACENTO);
   return tbH('div', { className: 'tb-no-print', role: erro ? 'alert' : 'status', style: { position: 'fixed', top: 8, left: 8, right: 8, zIndex: 2000, background: fundo, color: erro || p.aviso.tipo === 'ok' ? '#fff' : TB_ACENTO_TXT, borderRadius: 12, padding: '12px 14px', fontWeight: 800, fontSize: 15, display: 'flex', gap: 10, alignItems: 'flex-start', boxShadow: '0 6px 24px rgba(0,0,0,.4)', border: '2px solid rgba(255,255,255,.5)' } },
     tbH('div', { style: { flex: 1, whiteSpace: 'pre-wrap' } }, p.aviso.texto),
+    p.aviso.acao ? tbH('button', { type: 'button', onClick: function () { p.onFechar(); p.aviso.acao.fn(); }, style: { background: '#fff', color: '#111', border: 'none', borderRadius: 8, fontSize: 15, fontWeight: 900, minHeight: 34, padding: '0 12px', cursor: 'pointer' } }, p.aviso.acao.rot) : null,
     tbH('button', { type: 'button', onClick: p.onFechar, 'aria-label': 'Fechar aviso', style: { background: 'rgba(0,0,0,.25)', color: 'inherit', border: 'none', borderRadius: 8, fontSize: 18, fontWeight: 900, width: 34, height: 34, cursor: 'pointer' } }, '✕'));
 }
 // Diálogo genérico: campos opcionais (date | text | checkbox) e botões. Os botões recebem os valores.
@@ -4325,7 +4326,7 @@ function TbLixo(p) {
     tbH(TbBarraTopo, { titulo: '🗑 Lixo', onVoltar: p.onVoltar }),
     tbH('div', { style: { padding: 12, maxWidth: 760, margin: '0 auto' } },
       tbH('div', { style: { color: T.muted, fontWeight: 700, marginBottom: 12 } }, 'O que apagas fica aqui ' + TB_LIXO_DIAS + ' dias. Nada se apaga de vez sem confirmação.'),
-      vazio ? tbH('div', { style: { fontWeight: 800 } }, 'O Lixo está vazio.') : null,
+      vazio ? tbH('div', { style: { fontWeight: 800 } }, 'O Lixo está vazio.') : tbH(TbBtn, { tipo: 'perigo', onClick: p.onEsvaziar, style: { marginBottom: 12 } }, '🗑 Esvaziar o Lixo (' + (p.lixo.docs.length + p.lixo.modelos.length) + ')'),
       p.lixo.docs.map(function (r) { return linha('d', r); }),
       p.lixo.modelos.map(function (r) { return linha('m', r); })));
 }
@@ -4478,7 +4479,7 @@ function TabelasApp(props) {
   var _en = React.useState(null); var entrada = _en[0], setEntrada = _en[1];
   var entradaRef = React.useRef(null); entradaRef.current = entrada;
 
-  var mostrar = function (tipo, texto) { setAviso({ tipo: tipo, texto: texto }); };
+  var mostrar = function (tipo, texto, acao) { setAviso({ tipo: tipo, texto: texto, acao: acao || null }); };
 
   var falhaCarga = function (t) { if (cargaRef.current !== 'ok') { setCarga('erro'); setErroCarga(t); } else { mostrar('erro', t); } };
   // Lista vazia: confirma que é mesmo vazia. Sem sessão ou com outra conta a base devolve [] SEM erro, e a app dizia "ainda não criaste nenhuma folha".
@@ -4514,7 +4515,7 @@ function TabelasApp(props) {
   React.useEffect(function () { return window.csAoVoltarRede(function () { carregar(); }); }, []);
   React.useEffect(function () {
     if (!aviso || aviso.tipo === 'erro') return;
-    var t = setTimeout(function () { setAviso(null); }, 4500);
+    var t = setTimeout(function () { setAviso(null); }, aviso && aviso.acao ? 10000 : 4500);
     return function () { clearTimeout(t); };
   }, [aviso]);
 
@@ -4752,7 +4753,7 @@ function TabelasApp(props) {
           if (comLixo) setLixo(function (l) { var n = { docs: l.docs.slice(), modelos: l.modelos.slice() }, nr = Object.assign({}, row, { apagado_em: new Date().toISOString() }); (modo === 'd' ? n.docs : n.modelos).unshift(nr); return n; });
           tbRascApagar(chaveRasc(modo, row.id));
           setSel(function (s) { var n = Object.assign({}, s); delete n[row.id]; return n; });
-          mostrar('ok', comLixo ? 'Movida para o Lixo (30 dias).' : 'Apagado.');
+          mostrar('ok', comLixo ? 'Movida para o Lixo · ' + TB_LIXO_DIAS + ' dias' : 'Apagado.', comLixo ? { rot: 'Desfazer', fn: function () { restaurarDoLixo(modo, row); } } : null);
           if (depois) depois();
         });
       } },
@@ -4776,6 +4777,28 @@ function TabelasApp(props) {
           if (r.erro) { mostrar('erro', tbTextoErro('apagar de vez', r.erro, true)); carregar(); return; }
           setLixo(function (l) { return { docs: l.docs.filter(function (x) { return x.id !== row.id; }), modelos: l.modelos.filter(function (x) { return x.id !== row.id; }) }; });
           tbRascApagar(chaveRasc(modo, row.id)); mostrar('ok', 'Apagado de vez.');
+        });
+      } },
+      { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
+  };
+  var esvaziarLixo = function () {
+    var todos = lixo.docs.map(function (r) { return { modo: 'd', row: r }; }).concat(lixo.modelos.map(function (r) { return { modo: 'm', row: r }; }));
+    if (!todos.length) return;
+    setModal({ titulo: 'Esvaziar o Lixo?', texto: todos.length + (todos.length === 1 ? ' item vai' : ' itens vão') + ' ser apagados de vez, com as imagens. Não dá para desfazer.', botoes: [
+      { rot: 'Esvaziar o Lixo', tipo: 'perigo', fn: function () {
+        setModal(null); setOcupado('A esvaziar o Lixo…');
+        var seq = Promise.resolve({ feitos: 0, erro: null });
+        todos.forEach(function (x) {
+          seq = seq.then(function (acc) {
+            if (acc.erro) return acc;
+            return apagarComImagens(x.modo, x.modo === 'd' ? TB_DOCS : TB_MODS, x.row).then(function (r) { return r.erro ? { feitos: acc.feitos, erro: r.erro } : { feitos: acc.feitos + 1, erro: null }; });
+          });
+        });
+        seq.then(function (acc) {
+          setOcupado('');
+          if (acc.erro) mostrar('erro', tbTextoErro('esvaziar o Lixo', acc.erro, true) + (acc.feitos ? ' (apagados ' + acc.feitos + ' antes do erro)' : ''));
+          else mostrar('ok', 'Lixo esvaziado.');
+          carregar();
         });
       } },
       { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
@@ -5309,7 +5332,7 @@ function TabelasApp(props) {
   } else if (ecra === 'porimprimir') {
     conteudo = tbH(TbPorImprimir, { docs: docs, sel: sel, onMarcar: marcar, onMarcarTodas: marcarTodas, acoes: acoes, onImprimir: function (ids) { abrirImpressao(ids, 'porimprimir'); }, onVoltar: function () { setEcra('home'); } });
   } else if (ecra === 'lixo') {
-    conteudo = tbH(TbLixo, { lixo: lixo, onRestaurar: restaurarDoLixo, onApagarDeVez: apagarDeVez, onVoltar: function () { setEcra('home'); } });
+    conteudo = tbH(TbLixo, { lixo: lixo, onEsvaziar: esvaziarLixo, onRestaurar: restaurarDoLixo, onApagarDeVez: apagarDeVez, onVoltar: function () { setEcra('home'); } });
   } else if (ecra === 'modelos') {
     conteudo = tbH(TbModelos, { modelos: modelos, onVoltar: function () { setEcra('home'); }, onNovo: function () { abrirNovoModelo({ nome: '', orientacao: 'vertical', blocos: [tbNovoBlocoTabela()] }, 'modelos'); },
       onUsar: usarModelo, onEditar: function (m) { abrirExistente('m', m, 'modelos'); }, onDuplicar: duplicarModelo, onApagar: function (m) { apagarItem('m', m, null); } });
