@@ -4,7 +4,7 @@
   NÃO EDITAR ESTE FICHEIRO DIRETAMENTE — as alterações seriam perdidas
   no próximo build. Edita os ficheiros em src/, depois corre:
     node build.js
-  Gerado em: 2026-12-01T23:28:44.104Z
+  Gerado em: 2026-12-02T15:06:31.085Z
 -->
 <html lang="pt">
 <head>
@@ -52,7 +52,7 @@
       text-align:center;padding:24px;font-family:system-ui,sans-serif;
     }
   </style>
-  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-504";</script>
+  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-505";</script>
 </head>
 <body>
   <div id="__cs_rotate_guard">
@@ -56398,23 +56398,23 @@ function TbFolha(p) {
     esc < 0.999 && !p.semAviso ? tbH('div', { className: 'tb-no-print', style: { position: 'absolute', right: 8, bottom: 8, background: '#B45309', color: '#fff', padding: '4px 8px', fontSize: 12, fontWeight: 800 } }, 'Reduzido a ' + Math.round(esc * 100) + '% para caber numa página') : null);
 }
 // Folha reduzida (pré-visualização / miniatura): cabe numa caixa largura×altura (altura opcional).
-// Miniatura da lista: proporção real da página (vertical/horizontal), largura toda do cartão e a parte de CIMA da folha ampliada
-// (título e primeiras linhas legíveis). Tocar abre a pré-visualização grande.
+// Miniatura da lista: a 1.ª PÁGINA inteira, centrada, com a proporção real (A4 vertical/horizontal) e no máximo 220 px de altura; é a MESMA função de
+// páginas da pré-visualização e da impressão (TbPaginasDoc), por isso não pode divergir. Tocar abre a pré-visualização grande.
 function TbMiniatura(p) {
   var ref = React.useRef(null), _w = React.useState(0), w = _w[0], setW = _w[1];
-  var pg = TB_PAGE[p.dados.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  var pg = TB_PAGE[p.doc.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], ALT = 220;
   React.useLayoutEffect(function () {
     var el = ref.current; if (!el) return;
     var ler = function () { var x = el.clientWidth; setW(function (a) { return Math.abs(a - x) > 0.5 ? x : a; }); };
     ler(); var ro = typeof ResizeObserver === 'function' ? new ResizeObserver(ler) : null; if (ro) ro.observe(el);
     return function () { if (ro) ro.disconnect(); };
   }, []);
-  var esc = Math.max(w / pg.w, Math.min(0.85, w / 460)), alt = Math.round(w * pg.h / pg.w), altMax = p.altMax || 300;
-  var vertical = pg.h > pg.w;
+  var s = w ? Math.min((w - 12) / pg.w, ALT / pg.h) : 0, lw = Math.round(pg.w * s), lh = Math.round(pg.h * s);
   return tbH('button', { ref: ref, type: 'button', 'data-miniatura': '1', 'aria-label': 'Ver «' + (p.titulo || 'Sem título') + '» em grande', onClick: p.onVer,
-    style: { display: 'block', position: 'relative', width: '100%', height: w ? Math.min(alt, vertical ? altMax : alt) : 160, padding: 0, margin: 0, border: tbBorda(), borderRadius: 10, background: '#fff', overflow: 'hidden', cursor: 'pointer', textAlign: 'left', color: '#000', font: 'inherit', fontWeight: 400 } },
-    w ? tbH('div', { style: { position: 'absolute', left: 0, top: 0, width: pg.w, height: pg.h, transform: 'scale(' + esc + ')', transformOrigin: '0 0', pointerEvents: 'none' } }, tbH(TbFolha, { dados: p.dados, semAviso: true, semImagens: true })) : null,
-    tbH('span', { style: { position: 'absolute', right: 6, bottom: 6, background: 'rgba(15,23,42,.85)', color: '#fff', borderRadius: 8, padding: '2px 8px', fontSize: 13, fontWeight: 800 } }, '👁 Ver'));
+    style: { display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', width: '100%', height: ALT, padding: 0, margin: 0, border: tbBorda(), borderRadius: 10, background: T.surface2, overflow: 'hidden', cursor: 'pointer' } },
+    w ? tbH('div', { 'data-miniatura-folha': '1', style: { position: 'relative', width: lw, height: lh, background: '#fff', overflow: 'hidden', boxShadow: '0 2px 8px rgba(0,0,0,.45)', pointerEvents: 'none', textAlign: 'left', flexShrink: 0 } },
+      tbH('div', { style: { position: 'absolute', left: 0, top: 0, width: pg.w, height: pg.h, overflow: 'hidden', transform: 'scale(' + s + ')', transformOrigin: '0 0' } }, tbH(TbPaginasDoc, { doc: p.doc, semImagens: true }))) : null,
+    tbH('span', { style: { position: 'absolute', right: 6, bottom: 6, background: 'rgba(15,23,42,.9)', color: '#fff', borderRadius: 8, padding: '2px 8px', fontSize: 13, fontWeight: 800 } }, '👁 Ver'));
 }
 function TbFolhaMini(p) {
   var pg = TB_PAGE[p.dados.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
@@ -56804,7 +56804,9 @@ function TbPaginasCalculo(p) {
 }
 // Uma ou várias páginas por folha. As folhas de cálculo paginam-se; as outras são uma página (reduzida se for alta).
 function TbPaginasDoc(p) {
-  var d = tbDadosFolha(p.doc), pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  var d = tbDadosFolha(p.doc);
+  if (p.semImagens) d = Object.assign({}, d, { blocos: tbSemImagens(d.blocos) });         // miniaturas: nunca descarregam imagens
+  var pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
   if (tbTemRico(d.blocos)) return tbH(TbPaginasRico, { dados: d });
   if (tbUsaFluxo(d.blocos)) return tbH(TbPaginasRico, { dados: tbDocParaFluxo(d), onInfo: p.onInfo });
   if (tbTipoFolha(d.blocos) === 'calculo') return tbH(TbPaginasCalculo, { dados: d, onInfo: p.onInfo });
@@ -57348,7 +57350,7 @@ function TbCartao(p) {
       tbH('div', { style: { flex: 1, minWidth: 0 } },
         tbH('div', { onClick: function () { a.abrir(d); }, style: { fontSize: 17, fontWeight: 900, cursor: 'pointer', wordBreak: 'break-word' } }, tbIconeTipo(d.blocos) + ' ' + (d.titulo || 'Sem título')),
         tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, marginTop: 2 } }, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana + '/' + w.ano : '')))),
-    tbH(TbMiniatura, { dados: tbDadosFolha(d), titulo: d.titulo, onVer: function () { a.ver(d); } }),
+    tbH(TbMiniatura, { doc: d, titulo: d.titulo, onVer: function () { a.ver(d); } }),
     tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' } },
       tbH(TbEstadoChip, { doc: d }),
       d.etiqueta ? tbH(TbChip, null, '🏷 ' + d.etiqueta) : null,
@@ -57606,17 +57608,32 @@ function TabelasApp(props) {
 
   var mostrar = function (tipo, texto) { setAviso({ tipo: tipo, texto: texto }); };
 
+  var falhaCarga = function (t) { if (cargaRef.current !== 'ok') { setCarga('erro'); setErroCarga(t); } else { mostrar('erro', t); } };
+  // Lista vazia: confirma que é mesmo vazia. Sem sessão ou com outra conta a base devolve [] SEM erro, e a app dizia "ainda não criaste nenhuma folha".
+  var verificaAcesso = function () {
+    return db.auth.getSession().then(function (r) {
+      var sessao = r && r.data && r.data.session;
+      if (!r || r.error || !sessao || !sessao.user) return 'Sem sessão iniciada: não consigo ler as tuas folhas. Isto NÃO quer dizer que foram apagadas. Sai da app e volta a entrar.';
+      return tbExec('confirmar a conta', db.from('profiles').select('member_id, is_admin').eq('id', sessao.user.id)).then(function (pr) {
+        if (pr.erro) return tbTextoErro('confirmar a conta', pr.erro, false);
+        var perfil = (pr.data || [])[0];
+        if (!perfil || perfil.is_admin !== true) return 'Esta conta não tem permissão de administrador, por isso a lista aparece vazia. As folhas não foram apagadas. Entra com a conta de administrador.';
+        if (perfil.member_id !== owner) return 'Esta conta pertence a «' + perfil.member_id + '», mas a app procura as folhas de «' + owner + '». As folhas não foram apagadas: entra com a conta certa.';
+        return '';
+      });
+    }, function (e) { tbLog('verificar a sessão', e); return 'Não consegui verificar a sessão: ' + tbMsgErro(e); });
+  };
   var carregar = function () {
     if (!db) { setCarga('erro'); setErroCarga('Sem ligação à base de dados.'); return; }
     tbCarregar(db, owner).then(function (rs) {
       var a = rs[0], b = rs[1];
-      if (a.erro || b.erro) {
-        var t = tbTextoErro('carregar as folhas', a.erro || b.erro, false);
-        if (cargaRef.current !== 'ok') { setCarga('erro'); setErroCarga(t); } else { mostrar('erro', t); }
-        return;
-      }
-      setDocs(a.data || []); setModelos(b.data || []); setCarga('ok'); setErroCarga('');
-      if ((a.data || []).length >= 1000) mostrar('info', 'Só estou a mostrar as 1000 folhas mais recentes.');
+      if (a.erro || b.erro) { falhaCarga(tbTextoErro('carregar as folhas', a.erro || b.erro, false)); return; }
+      var concluir = function () {
+        setDocs(a.data || []); setModelos(b.data || []); setCarga('ok'); setErroCarga('');
+        if ((a.data || []).length >= 1000) mostrar('info', 'Só estou a mostrar as 1000 folhas mais recentes.');
+      };
+      if ((a.data || []).length || (b.data || []).length) { concluir(); return; }
+      verificaAcesso().then(function (msg) { if (msg) { console.error('[tabelas] lista vazia por acesso: ' + msg); falhaCarga(msg); } else concluir(); });
     });
   };
   React.useEffect(function () { carregar(); }, []);
