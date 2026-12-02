@@ -1649,26 +1649,32 @@ function HorasProApp(_ref9) {
       borderRadius: '50%',
       background: H.green
     }
-  })), /*#__PURE__*/React.createElement("button", {
-    onClick: onBack,
-    style: {
-      background: 'none',
-      border: "1px solid ".concat(H.border),
-      borderRadius: 10,
-      padding: '5px 10px',
-      color: H.muted,
-      fontSize: 12,
-      fontWeight: 700,
-      cursor: 'pointer'
-    }
-  }, "\u2039 Hub"))), /*#__PURE__*/React.createElement("div", {
+  })))), /*#__PURE__*/React.createElement("div", {
     style: {
       padding: '12px 16px',
       display: 'flex',
       alignItems: 'center',
       justifyContent: 'space-between'
     }
+  }, /*#__PURE__*/React.createElement("div", {
+    style: {
+      display: 'flex',
+      alignItems: 'center',
+      gap: 6
+    }
   }, /*#__PURE__*/React.createElement("button", {
+    onClick: onBack,
+    style: {
+      background: 'none',
+      border: "1px solid ".concat(H.border),
+      borderRadius: 10,
+      padding: '5px 8px',
+      color: H.muted,
+      fontSize: 12,
+      fontWeight: 700,
+      cursor: 'pointer'
+    }
+  }, "\u2039 Hub"), /*#__PURE__*/React.createElement("button", {
     onClick: prevDay,
     style: {
       background: H.surface,
@@ -1685,7 +1691,7 @@ function HorasProApp(_ref9) {
       fontWeight: 700,
       boxShadow: '0 1px 4px rgba(0,0,0,0.06)'
     }
-  }, "\u2039"), /*#__PURE__*/React.createElement("span", {
+  }, "\u2039")), /*#__PURE__*/React.createElement("span", {
     style: {
       color: H.muted,
       fontSize: 13,
