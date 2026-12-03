@@ -4259,13 +4259,17 @@ function TbHome(p) {
             tbH(TbBtn, { pequeno: true, onClick: function () { p.onAbrirRascunho(r); } }, 'Abrir'),
             tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { p.onDescartarRascunho(r); } }, 'Descartar'));
         })) : null,
-      tbH(TbSecao, { titulo: 'Por imprimir' + (pendentes.length ? ' (' + pendentes.length + ')' : '') }),
-      tbH(TbLista, { docs: pendentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: p.docs.length ? '✓ Nada por imprimir. As folhas impressas estão no Arquivo.' : 'Ainda não criaste nenhuma folha.' }),
+      pendentes.length ? tbH('div', null,
+        tbH(TbSecao, { titulo: 'Por imprimir (' + pendentes.length + ')' }),
+        tbH(TbLista, { docs: pendentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes })) : null,
+      !pendentes.length ? (p.docs.length   // «Nada por imprimir» só aparece uma vez (na caixa de cima); aqui só a ligação ao Arquivo
+        ? tbH('button', { type: 'button', 'data-ir-arquivo': '1', onClick: p.onArquivo, style: { background: 'none', border: 'none', color: TB_ACENTO, fontWeight: 800, fontSize: 15, fontFamily: 'inherit', cursor: 'pointer', padding: '6px 2px', textDecoration: 'underline' } }, 'As folhas impressas estão no Arquivo →')
+        : tbH('div', { style: { color: T.muted, fontWeight: 700, padding: '10px 2px' } }, 'Ainda não criaste nenhuma folha.')) : null,
       ultimaImpressa ? tbH('div', { 'data-ultima-impressa': ultimaImpressa.id, style: { background: T.surface, border: tbBorda(), borderRadius: 12, padding: 10, marginTop: 6 } },
         tbH('div', { 'data-ultima-abrir': '1', role: 'button', tabIndex: 0, onClick: function () { p.acoes.ver(ultimaImpressa); }, style: { cursor: 'pointer', fontWeight: 800, wordBreak: 'break-word' } }, 'Última impressa: ' + (ultimaImpressa.titulo || 'Sem título')),
         tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' } },
           tbH(TbTipoChip, { blocos: ultimaImpressa.blocos }), tbH(TbEstadoChip, { doc: ultimaImpressa }),
-          tbH(TbChip, null, tbFmt(ultimaImpressa.data_doc) + ' · em ' + tbRotuloPasta(ultimaImpressa.blocos))),
+          tbH(TbChip, null, tbFmt(ultimaImpressa.data_doc))),
         tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           tbH(TbBtn, { pequeno: true, onClick: function () { p.onRepetirDoc(ultimaImpressa); } }, '↻ Repetir'),
           tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { p.acoes.ver(ultimaImpressa); } }, '👁 Ver'),
