@@ -4,7 +4,7 @@
   NÃO EDITAR ESTE FICHEIRO DIRETAMENTE — as alterações seriam perdidas
   no próximo build. Edita os ficheiros em src/, depois corre:
     node build.js
-  Gerado em: 2026-12-02T15:41:23.804Z
+  Gerado em: 2026-12-03T06:12:45.784Z
 -->
 <html lang="pt">
 <head>
@@ -52,7 +52,7 @@
       text-align:center;padding:24px;font-family:system-ui,sans-serif;
     }
   </style>
-  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-506";</script>
+  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-507";</script>
 </head>
 <body>
   <div id="__cs_rotate_guard">
@@ -53496,6 +53496,10 @@ function tbApagar(db, tabela, id) {
     return { erro: { message: 'A base não apagou nenhuma linha (talvez já tenha sido apagada noutro aparelho).' } };
   });
 }
+function tbDesmarcarImpresso(db, ids) {     // «Desfazer» do aviso de arquivo: volta a «por imprimir» (o trigger limpa impresso_em)
+  return tbExec('voltar a por imprimir', db.from(TB_DOCS).update({ estado_impressao: 'por_imprimir' }).in('id', ids).select('*'));
+}
+function tbRotuloPasta(blocos) { return tbTipoFolha(blocos) === 'calculo' ? 'Folhas de cálculo' : 'Documentos'; }
 function tbMarcarImpresso(db, ids) {
   return tbExec('marcar como impresso', db.from(TB_DOCS).update({ estado_impressao: 'impresso', impresso_em: new Date().toISOString() }).in('id', ids).select('*'));
 }
@@ -57396,9 +57400,8 @@ function TbSecao(p) { return tbH('div', { style: { margin: '18px 0 8px', fontSiz
 
 function TbHome(p) {
   var porImprimir = p.docs.filter(tbPorImprimir);
-  var semana = tbSemanaIso(tbHoje());
-  var estaSemana = p.docs.filter(function (d) { var w = tbSemanaIso(d.data_doc); return w && w.chave === semana.chave; }).sort(tbOrdemRecente);
-  var recentes = p.docs.slice().sort(function (a, b) { return a.editado < b.editado ? 1 : -1; }).slice(0, 6);
+  var pendentes = porImprimir.slice().sort(tbOrdemRecente);          // «Impresso» sai do ecrã principal; «alterada depois de impressa» volta aqui
+  var ultimaImpressa = p.docs.filter(function (d) { return d.estado_impressao === 'impresso'; }).sort(function (a, b) { return String(a.impresso_em) < String(b.impresso_em) ? 1 : -1; })[0] || null;
   return tbH('div', null,
     tbH(TbBarraTopo, { titulo: '📊 Carvalho Tabelas', onVoltar: p.onSair }),
     tbH('div', { style: { padding: 12, maxWidth: 760, margin: '0 auto' } },
@@ -57420,10 +57423,11 @@ function TbHome(p) {
             tbH(TbBtn, { pequeno: true, onClick: function () { p.onAbrirRascunho(r); } }, 'Abrir'),
             tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { p.onDescartarRascunho(r); } }, 'Descartar'));
         })) : null,
-      tbH(TbSecao, { titulo: 'Esta semana · ' + tbRotuloSemana(semana) }),
-      tbH(TbLista, { docs: estaSemana, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: 'Ainda não há folhas com data nesta semana.' }),
-      tbH(TbSecao, { titulo: 'Últimas editadas' }),
-      tbH(TbLista, { docs: recentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: 'Ainda não criaste nenhuma folha.' }),
+      tbH(TbSecao, { titulo: 'Por imprimir' + (pendentes.length ? ' (' + pendentes.length + ')' : '') }),
+      tbH(TbLista, { docs: pendentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: p.docs.length ? '✓ Nada por imprimir. As folhas impressas estão no Arquivo.' : 'Ainda não criaste nenhuma folha.' }),
+      ultimaImpressa ? tbH('div', { 'data-ultima-impressa': ultimaImpressa.id, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: T.surface, border: tbBorda(), borderRadius: 12, padding: 10, marginTop: 6 } },
+        tbH('div', { style: { flex: 1, minWidth: 180, fontWeight: 800 } }, 'Última impressa: ' + tbIconeTipo(ultimaImpressa.blocos) + ' ' + (ultimaImpressa.titulo || 'Sem título'), tbH('div', { style: { fontSize: 13, color: T.muted } }, tbFmt(ultimaImpressa.data_doc) + ' · em ' + tbRotuloPasta(ultimaImpressa.blocos))),
+        tbH(TbBtn, { pequeno: true, onClick: function () { p.onRepetirDoc(ultimaImpressa); } }, '↻ Repetir')) : null,
       tbH('div', { style: { display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' } },
         tbH(TbBtn, { onClick: p.onArquivo, style: { flex: 1, minWidth: 150 } }, '🗂 Arquivo'),
         tbH(TbBtn, { onClick: p.onModelos, style: { flex: 1, minWidth: 150 } }, '📑 Modelos'),
@@ -57453,7 +57457,6 @@ function TbArquivo(p) {
   var _s = React.useState(false); var so = _s[0], setSo = _s[1];
   var _a = React.useState({}); var abertos = _a[0], setAbertos = _a[1];
   var filtrado = tbFiltra(p.docs, texto, etq, so);
-  var grupos = tbAgrupar(filtrado);
   var filtroAtivo = !!(texto.trim() || etq || so);
   var aberto = function (k, padrao) { return abertos[k] !== undefined ? abertos[k] : (filtroAtivo || padrao); };
   var alterna = function (k, padrao) { var n = Object.assign({}, abertos); n[k] = !aberto(k, padrao); setAbertos(n); };
@@ -57468,18 +57471,22 @@ function TbArquivo(p) {
           etiquetas.map(function (e) { return tbH('option', { key: e, value: e }, e); })),
         tbH('label', { style: { display: 'flex', alignItems: 'center', gap: 8, fontWeight: 800, fontSize: 16, minHeight: 46 } },
           tbH('input', { type: 'checkbox', checked: so, onChange: function (e) { setSo(e.target.checked); }, style: { width: 24, height: 24 } }), 'Só por imprimir')),
-      !grupos.length ? tbH('div', { style: { color: T.muted, fontWeight: 700 } }, p.docs.length ? 'Nenhuma folha corresponde ao filtro.' : 'Ainda não há folhas.') : null,
-      grupos.map(function (A, ai) {
-        var ka = 'a' + A.ano;
-        return tbH(TbGrupo, { key: ka, nivel: 0, rotulo: A.ano, aberto: aberto(ka, ai === 0), onAlterna: function () { alterna(ka, ai === 0); } },
-          A.meses.map(function (M, mi) {
-            var km = 'm' + A.ano + '-' + M.mes;
-            return tbH(TbGrupo, { key: km, nivel: 1, rotulo: TB_MESES[+M.mes - 1], aberto: aberto(km, ai === 0 && mi === 0), onAlterna: function () { alterna(km, ai === 0 && mi === 0); } },
-              M.semanas.map(function (S, si) {
-                var ks = 's' + km + '-' + S.chave;
-                var padrao = ai === 0 && mi === 0 && si === 0;
-                return tbH(TbGrupo, { key: ks, nivel: 2, rotulo: tbRotuloSemana(S.info) + ' (' + S.docs.length + ')', aberto: aberto(ks, padrao), onAlterna: function () { alterna(ks, padrao); } },
-                  tbH(TbLista, { docs: S.docs, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes }));
+      !filtrado.length ? tbH('div', { style: { color: T.muted, fontWeight: 700, marginBottom: 8 } }, p.docs.length ? 'Nenhuma folha corresponde ao filtro.' : 'Ainda não há folhas.') : null,
+      [{ k: 'doc', rot: '📄 Documentos (tipo Word)', lista: filtrado.filter(function (d) { return tbTipoFolha(d.blocos) !== 'calculo'; }) }, { k: 'calc', rot: '📊 Folhas de cálculo (tipo Excel)', lista: filtrado.filter(function (d) { return tbTipoFolha(d.blocos) === 'calculo'; }) }].map(function (pasta) {
+        var kp = 'p' + pasta.k, gr = tbAgrupar(pasta.lista);
+        return tbH(TbGrupo, { key: kp, nivel: 0, rotulo: pasta.rot + ' (' + pasta.lista.length + ')', aberto: aberto(kp, true), onAlterna: function () { alterna(kp, true); } },
+          !gr.length ? tbH('div', { style: { color: T.muted, fontWeight: 700, padding: '4px 8px' } }, 'Sem folhas.') : null,
+          gr.map(function (A, ai) {
+            var ka = kp + '-a' + A.ano;
+            return tbH(TbGrupo, { key: ka, nivel: 1, rotulo: A.ano, aberto: aberto(ka, ai === 0), onAlterna: function () { alterna(ka, ai === 0); } },
+              A.meses.map(function (M, mi) {
+                var km = kp + '-m' + A.ano + '-' + M.mes;
+                return tbH(TbGrupo, { key: km, nivel: 2, rotulo: TB_MESES[+M.mes - 1], aberto: aberto(km, ai === 0 && mi === 0), onAlterna: function () { alterna(km, ai === 0 && mi === 0); } },
+                  M.semanas.map(function (S, si) {
+                    var ks = 's' + km + '-' + S.chave, padrao = ai === 0 && mi === 0 && si === 0;
+                    return tbH(TbGrupo, { key: ks, nivel: 3, rotulo: tbRotuloSemana(S.info) + ' (' + S.docs.length + ')', aberto: aberto(ks, padrao), onAlterna: function () { alterna(ks, padrao); } },
+                      tbH(TbLista, { docs: S.docs, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes }));
+                  }));
               }));
           }));
       })));
@@ -58074,8 +58081,8 @@ function TabelasApp(props) {
   var usarModelo = function (m) {
     abrirNovaFolha({ titulo: '', data_doc: tbHoje(), orientacao: m.orientacao, etiqueta: '', imprimir_ate: '', blocos: tbClonaBlocos(m.blocos, false) }, 'modelos');
   };
-  var repetirUltima = function () {
-    var ultima = docsRef.current.slice().sort(tbOrdemRecente)[0];
+  var repetirUltima = function (docEscolhido) {
+    var ultima = docEscolhido && docEscolhido.blocos ? docEscolhido : docsRef.current.slice().sort(tbOrdemRecente)[0];
     if (!ultima) { mostrar('info', 'Ainda não há nenhuma folha para repetir.'); return; }
     var novoId = tbNovoId();
     setOcupado('A preparar…');
@@ -58431,6 +58438,16 @@ function TabelasApp(props) {
     if (ed.nova || sujo) { guardar().then(function (ok) { if (ok) abrirImpressao([ed.id], 'editor'); }); }
     else abrirImpressao([ed.id], 'editor');
   };
+  var desmarcarImpresso = function (ids) {
+    setOcupado('A desfazer…');
+    tbDesmarcarImpresso(db, ids).then(function (r) {
+      setOcupado('');
+      if (r.erro) { mostrar('erro', tbTextoErro('desfazer', r.erro, true)); return; }
+      var mapa = {}; (r.data || []).forEach(function (x) { mapa[x.id] = x; });
+      setDocs(function (prev) { return prev.map(function (x) { return mapa[x.id] || x; }); });
+      mostrar('ok', 'Voltou a «Por imprimir».');
+    });
+  };
   var marcarImpresso = function (ids) {
     setOcupado('A marcar como impresso…');
     return tbMarcarImpresso(db, ids).then(function (r) {
@@ -58440,7 +58457,8 @@ function TabelasApp(props) {
       setDocs(function (prev) { return prev.map(function (x) { return mapa[x.id] || x; }); });
       if (rows.length < ids.length) { mostrar('erro', 'Só consegui marcar ' + rows.length + ' de ' + ids.length + ' folhas. Recarreguei a lista.'); carregar(); return false; }
       setSel(function (s) { var n = Object.assign({}, s); ids.forEach(function (i) { delete n[i]; }); return n; });
-      mostrar('ok', rows.length === 1 ? 'Marcada como impressa.' : rows.length + ' folhas marcadas como impressas.');
+      var w0 = rows.length === 1 ? tbSemanaIso(rows[0].data_doc) : null;
+      mostrar('ok', rows.length === 1 ? 'Marcada como impressa. Arquivada em ' + tbRotuloPasta(rows[0].blocos) + (w0 ? ' · KW ' + w0.semana + '/' + w0.ano : '') : rows.length + ' folhas marcadas como impressas e arquivadas.', { rot: 'Desfazer', fn: function () { desmarcarImpresso(ids); } });
       return true;
     });
   };
@@ -58516,7 +58534,7 @@ function TabelasApp(props) {
       onNovoWord: function () { abrirNovaFolha({ titulo: '', data_doc: tbHoje(), orientacao: 'vertical', etiqueta: '', imprimir_ate: '', blocos: [tbNovoBlocoRico()] }, 'home'); },
       onNovoCalculo: function () { abrirNovaFolha({ titulo: '', data_doc: tbHoje(), orientacao: 'vertical', etiqueta: '', imprimir_ate: '', blocos: [tbGrNovo()] }, 'home'); },
       onNova: function () { abrirNovaFolha({ titulo: '', data_doc: tbHoje(), orientacao: 'vertical', etiqueta: '', imprimir_ate: '', blocos: [tbNovoBlocoTabela()] }, 'home'); },
-      onFicheiros: function (fs) { tratarFicheiros(fs, 'home'); }, onDeModelo: function () { setEcra('modelos'); }, onRepetir: repetirUltima, onPorImprimir: function () { setEcra('porimprimir'); },
+      onFicheiros: function (fs) { tratarFicheiros(fs, 'home'); }, onDeModelo: function () { setEcra('modelos'); }, onRepetir: function () { repetirUltima(); }, onRepetirDoc: repetirUltima, onPorImprimir: function () { setEcra('porimprimir'); },
       onArquivo: function () { setEcra('arquivo'); }, onModelos: function () { setEcra('modelos'); }, nLixo: lixo.docs.length + lixo.modelos.length, onLixo: function () { setEcra('lixo'); }, onSair: sairApp });
   }
   var mostraBarraSel = nSel > 0 && (ecra === 'home' || ecra === 'arquivo' || ecra === 'porimprimir') && carga === 'ok';
