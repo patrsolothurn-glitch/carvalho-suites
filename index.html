@@ -4,7 +4,7 @@
   NÃO EDITAR ESTE FICHEIRO DIRETAMENTE — as alterações seriam perdidas
   no próximo build. Edita os ficheiros em src/, depois corre:
     node build.js
-  Gerado em: 2026-12-03T11:39:25.801Z
+  Gerado em: 2026-12-03T13:58:37.030Z
 -->
 <html lang="pt">
 <head>
@@ -52,7 +52,7 @@
       text-align:center;padding:24px;font-family:system-ui,sans-serif;
     }
   </style>
-  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-508";</script>
+  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-509";</script>
 </head>
 <body>
   <div id="__cs_rotate_guard">
@@ -56476,6 +56476,8 @@ function TbCaixaBloco(p) {
 function TbEditorTabela(p) {
   var b = p.bloco, on = p.onChange, duv = b.duv || {};
   var _mu = React.useState(''); var msgUma = _mu[0], setMsgUma = _mu[1];
+  var _mt2 = React.useState(false); var mostraTodasT = _mt2[0], setMostraTodasT = _mt2[1];
+  var _mo2 = React.useState(false); var maisOp = _mo2[0], setMaisOp = _mo2[1];
   var amarelo = { background: '#FDE047', color: '#1a1a1a', borderColor: '#CA8A04' };      // célula duvidosa (leitura de print)
   var duvC = function (rid, cid) { return duv[rid] && duv[rid][cid] ? amarelo : {}; };
   // Ctrl+V de células do Excel / tabela do Word: pergunta se substitui ou acrescenta. Uma só célula cola-se normalmente.
@@ -56486,6 +56488,9 @@ function TbEditorTabela(p) {
     p.aoColarTabela(r);
   };
   var pgT = TB_PAGE[p.orientacao === 'horizontal' ? 'horizontal' : 'vertical'], visN = tbColsVis(b).length, autoVaz = tbColsAuto(b);
+  var escT = []; b.cols.forEach(function (c, i) { if (c.o === false) escT.push(i); });
+  if (escT.length >= b.cols.length) escT = [];
+  var vis = function (i) { return mostraTodasT || escT.indexOf(i) === -1; };      // desmarcadas ficam escondidas aqui (não se apagam)
   var setOcul = function (i, o) { on(Object.assign({}, b, { cols: tbSubst(b.cols, i, Object.assign({}, b.cols[i], { o: o })) })); };
   var todasOcul = function (o) { on(Object.assign({}, b, { cols: b.cols.map(function (c) { return Object.assign({}, c, { o: o }); }) })); };
   var ajustarT = function (modo) { var r = tbTabAjusta(b, pgT, modo), cabe = r._cabe; delete r._cabe; delete r._paginas; on(r); setMsgUma(modo === 'uma' && !cabe ? 'Tudo numa página só com letra ilegível (menos de 8 pt): usei o menor número de páginas possível com letra legível. Oculta colunas ou muda para horizontal para caber numa só.' : ''); };
@@ -56498,6 +56503,7 @@ function TbEditorTabela(p) {
     tbH('summary', { style: { fontWeight: 900, cursor: 'pointer' } }, '🖨 Colunas e impressão (' + visN + ' de ' + b.cols.length + ' colunas)' + (b.fs > 0 ? ' · letra ' + tbPt(b.fs) + ' pt' : '')),
     tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' } },
       tbH(TbBtn, { pequeno: true, onClick: function () { todasOcul(false); } }, 'Todas'), tbH(TbBtn, { pequeno: true, onClick: function () { todasOcul(true); } }, 'Nenhuma'),
+      tbH(TbBtn, { pequeno: true, 'data-mais-opcoes': '1', onClick: function () { setMaisOp(!maisOp); } }, maisOp ? 'Menos opções ▴' : 'Mais opções ▾'),
       tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { ajustarT('ajustar'); }, title: 'Usa a largura toda da folha e a maior letra com o menor número de páginas' }, '↔ Ajustar à A4'),
       tbH(TbBtn, { pequeno: true, onClick: function () { ajustarT('uma'); }, title: 'A maior letra legível com que a tabela inteira cabe numa só página' }, '▣ Tudo numa página')),
     msgUma ? tbH('div', { role: 'status', style: { background: '#FDE047', color: '#1a1a1a', border: '2px solid #CA8A04', borderRadius: 10, padding: '6px 10px', fontWeight: 800, marginBottom: 6 } }, msgUma) : null,
@@ -56506,8 +56512,8 @@ function TbEditorTabela(p) {
         tbH('label', { style: { display: 'flex', gap: 8, alignItems: 'center', fontWeight: 700, fontSize: 14, flex: 1, minWidth: 0 } },
           tbH('input', { type: 'checkbox', checked: !tbColOculta(b, i), style: { width: 20, height: 20 }, 'aria-label': 'Mostrar a coluna ' + (c.n || (i + 1)), onChange: function (e) { setOcul(i, !e.target.checked); } }),
           tbH('span', { style: { overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' } }, (c.n || ('coluna ' + (i + 1))) + (c.o == null && tbColVaziaTab(b, i) ? ' (vazia)' : ''))),
-        tbH(TbBtn, { pequeno: true, rot: 'Mover a coluna ' + (c.n || (i + 1)) + ' para a esquerda', disabled: i === 0, onClick: function () { on(tbTabMoverColuna(b, i, -1)); }, style: { minHeight: 28, padding: '0 6px' } }, '◀'),
-        tbH(TbBtn, { pequeno: true, rot: 'Mover a coluna ' + (c.n || (i + 1)) + ' para a direita', disabled: i === b.cols.length - 1, onClick: function () { on(tbTabMoverColuna(b, i, 1)); }, style: { minHeight: 28, padding: '0 6px' } }, '▶'));
+        maisOp ? tbH(TbBtn, { pequeno: true, rot: 'Mover a coluna ' + (c.n || (i + 1)) + ' para a esquerda', disabled: i === 0, onClick: function () { on(tbTabMoverColuna(b, i, -1)); }, style: { minHeight: 28, padding: '0 6px' } }, '◀') : null,
+        maisOp ? tbH(TbBtn, { pequeno: true, rot: 'Mover a coluna ' + (c.n || (i + 1)) + ' para a direita', disabled: i === b.cols.length - 1, onClick: function () { on(tbTabMoverColuna(b, i, 1)); }, style: { minHeight: 28, padding: '0 6px' } }, '▶') : null);
     })),
     autoVaz.length ? tbH('div', { 'data-colunas-vazias': '1', role: 'status', style: { background: T.surface, border: '2px solid ' + TB_ACENTO, borderRadius: 10, padding: '6px 10px', margin: '8px 0', display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' } },
       tbH('span', { style: { fontWeight: 800, flex: 1, minWidth: 180 } }, autoVaz.length + (autoVaz.length === 1 ? ' coluna vazia não se imprime' : ' colunas vazias não se imprimem') + ' (' + autoVaz.map(function (i) { return b.cols[i].n || ('coluna ' + (i + 1)); }).join(', ') + ').'),
@@ -56530,6 +56536,7 @@ function TbEditorTabela(p) {
         tbH('thead', null, tbH('tr', null,
           tbH('th', { style: { width: 44 } }),
           b.cols.map(function (c, ci) {
+            if (!vis(ci)) return null;
             return tbH('th', { key: c.id, style: { minWidth: 150, verticalAlign: 'top', textAlign: 'left' } },
               tbH(TbInput, { valor: c.n, max: 80, rot: 'Cabeçalho da coluna ' + (ci + 1), placeholder: 'Cabeçalho', onPegar: pegar, celula: true, style: Object.assign({ fontWeight: 800 }, duvC('_cab', c.id)), onMudar: function (v) { on(tbLimpaDuv(tbTabCab(b, ci, v), '_cab', c.id)); } }),
               tbH('div', { style: { display: 'flex', gap: 3, marginTop: 4, flexWrap: 'wrap' } },
@@ -56549,6 +56556,7 @@ function TbEditorTabela(p) {
                 tbH(TbBtn, { pequeno: true, tipo: 'perigo', rot: 'Remover linha', onClick: function () { on(tbTabRemLinha(b, ri)); } }, '✕'),
                 p.aoSepararLinha && ri > 0 ? tbH(TbBtn, { pequeno: true, rot: 'Separar a tabela a partir desta linha', onClick: function () { p.aoSepararLinha(ri); } }, '✂') : null)),
             r.c.map(function (x, ci) {
+              if (!vis(ci)) return null;
               return tbH('td', { key: b.cols[ci].id, style: { verticalAlign: 'top' } },
                 tbH(TbTextarea, { valor: x, linhas: Math.max(1, String(x).split('\n').length), rot: 'Linha ' + (ri + 1) + ', ' + (b.cols[ci].n || 'coluna ' + (ci + 1)), onPegar: pegar, celula: true, style: Object.assign({ resize: 'none', overflow: 'hidden', minHeight: 44 }, duvC(r.id, b.cols[ci].id)), onMudar: function (v) { on(tbLimpaDuv(tbTabCel(b, ri, ci, v), r.id, b.cols[ci].id)); } }));
             }));
@@ -56556,6 +56564,7 @@ function TbEditorTabela(p) {
     tbH('div', { style: { display: 'flex', gap: 8, marginTop: 8, flexWrap: 'wrap' } },
       tbH(TbBtn, { onClick: function () { on(tbTabAddLinha(b)); } }, '+ Linha'),
       tbH(TbBtn, { onClick: function () { on(tbTabAddColuna(b)); } }, '+ Coluna'),
+      escT.length ? tbH(TbBtn, { onClick: function () { setMostraTodasT(!mostraTodasT); } }, mostraTodasT ? 'Esconder as desmarcadas' : 'Mostrar todas as colunas (' + escT.length + (escT.length === 1 ? ' escondida)' : ' escondidas)')) : null,
       p.extrasTabela));
 }
 function TbEditorTexto(p) {
@@ -56910,6 +56919,8 @@ function TbGrelha(p) {
   var _a = React.useState(null); var arr = _a[0], setArr = _a[1];
   var _h = React.useState(0); var hv = _h[0], setHv = _h[1];       // só para repintar quando muda o histórico
   var histLocal = React.useRef({ passado: [], futuro: [] }), hist = p.hist || histLocal, clip = React.useRef(null), arrastando = React.useRef(false), raiz = React.useRef(null), inputCel = React.useRef(null);
+  var _mt = React.useState(false); var mostraTodas = _mt[0], setMostraTodas = _mt[1];
+  var ocRef = React.useRef({});
   var bRef = React.useRef(b); bRef.current = b;
   var selRef = React.useRef(sel); selRef.current = sel;
   var edRef = React.useRef(ed); edRef.current = ed;
@@ -56939,7 +56950,7 @@ function TbGrelha(p) {
     edRef.current = null; setEd(null);      // o ref limpa-se já: o blur do campo não pode confirmar uma 2.ª vez
     var nb0 = bRef.current;
     if (tbGrRawEdicao(nb0.cells[tbCelKey(e.r, e.c)]) !== e.txt) aplicar(tbGrEscreve(nb0, e.r, e.c, e.txt));      // sem alteração: nada no histórico
-    if (mover === 'baixo') selecionar(e.r + 1, e.c, false); else if (mover === 'direita') selecionar(e.r, e.c + 1, false); else selecionar(e.r, e.c, false);
+    if (mover === 'baixo') selecionar(e.r + 1, e.c, false); else if (mover === 'direita') { var cD = e.c + 1, oD = ocRef.current, ncD = bRef.current.nc; while (oD[cD] && cD < ncD - 1) cD++; selecionar(e.r, cD, false); } else selecionar(e.r, e.c, false);
     if (e.desde === 'cel') focar();
   };
   var cancela = function () { edRef.current = null; setEd(null); focar(); };
@@ -56968,9 +56979,10 @@ function TbGrelha(p) {
     if (edRef.current) return;
     var t = e.target.tagName; if (t === 'INPUT' || t === 'SELECT' || t === 'TEXTAREA') return;
     var s = selRef.current, nb = bRef.current, k = e.key, cmd = e.ctrlKey || e.metaKey;
-    var mov = function (dr, dc) { e.preventDefault(); if (e.shiftKey) { var fr = s.ar === s.r0 ? s.r1 : s.r0, fc = s.ac === s.c0 ? s.c1 : s.c0; selecionar(fr + dr, fc + dc, true); } else selecionar(s.ar + dr, s.ac + dc, false); };
+    var vc = function (c, dc) { var o = ocRef.current, n = nb.nc; while (dc && o[c] && c > 0 && c < n - 1) c += dc; return c; };
+    var mov = function (dr, dc) { e.preventDefault(); if (e.shiftKey) { var fr = s.ar === s.r0 ? s.r1 : s.r0, fc = s.ac === s.c0 ? s.c1 : s.c0; selecionar(fr + dr, vc(fc + dc, dc), true); } else selecionar(s.ar + dr, vc(s.ac + dc, dc), false); };
     if (k === 'ArrowDown') return mov(1, 0); if (k === 'ArrowUp') return mov(-1, 0); if (k === 'ArrowRight') return mov(0, 1); if (k === 'ArrowLeft') return mov(0, -1);
-    if (k === 'Tab') { e.preventDefault(); return selecionar(s.ar, s.ac + (e.shiftKey ? -1 : 1), false); }
+    if (k === 'Tab') { e.preventDefault(); return selecionar(s.ar, vc(s.ac + (e.shiftKey ? -1 : 1), e.shiftKey ? -1 : 1), false); }
     if (k === 'Enter') { e.preventDefault(); return selecionar(s.ar + (e.shiftKey ? -1 : 1), s.ac, false); }
     if (k === 'F2') { e.preventDefault(); return iniciaEdicao(s.ar, s.ac, null, 'cel'); }
     if (k === 'Delete' || k === 'Backspace') { e.preventDefault(); return aplicar(tbGrLimpa(nb, s)); }
@@ -57024,9 +57036,14 @@ function TbGrelha(p) {
       onChange: function (e) { var v = e.target.value; setEd(function (x) { return x ? Object.assign({}, x, { txt: v }) : { r: selRef.current.ar, c: selRef.current.ac, txt: v, desde: 'barra' }; }); },
       onKeyDown: function (e) { if (e.key === 'Enter') { e.preventDefault(); confirma('baixo'); e.target.blur(); focar(); } else if (e.key === 'Escape') { e.preventDefault(); setEd(null); e.target.blur(); focar(); } },
       style: Object.assign(tbEstiloInput(), { flex: 1, fontFamily: 'ui-monospace, Menlo, Consolas, monospace' }) }));
+  // Colunas desmarcadas em «Colunas a imprimir» ficam escondidas na grelha (não se apagam); uniões e «todas escondidas» nunca se escondem.
+  var escondidas = {}, nEsc = 0; for (var ce = 0; ce < b.nc; ce++) if ((b.nao || {})[ce] === true && !b.merges.some(function (m) { return m[1] <= ce && m[3] >= ce; })) { escondidas[ce] = true; nEsc++; }
+  if (nEsc >= b.nc) { escondidas = {}; nEsc = 0; }
+  var ocC = mostraTodas ? {} : escondidas; ocRef.current = ocC;
   var u = tbGrUsado(b), TH = 26, larguraTabela = 40;
-  for (var cw0 = 0; cw0 < b.nc; cw0++) larguraTabela += larguraDe(cw0);
+  for (var cw0 = 0; cw0 < b.nc; cw0++) if (!ocC[cw0]) larguraTabela += larguraDe(cw0);
   var cabCols = []; for (var c = 0; c < b.nc; c++) (function (c) {
+    if (ocC[c]) return;
     var dentro = c >= sel.c0 && c <= sel.c1 && sel.r0 === 0 && sel.r1 === b.nl - 1;
     cabCols.push(tbH('th', { key: c, 'data-col': c, onMouseDown: function (e) { if (e.target.getAttribute && e.target.getAttribute('data-alca')) return; if (edRef.current) confirma('nada'); selecionar(0, c, false); setSel({ r0: 0, c0: c, r1: bRef.current.nl - 1, c1: c, ar: 0, ac: c }); focar(); },
       style: { position: 'sticky', top: 0, zIndex: 3, background: c >= sel.c0 && c <= sel.c1 ? '#BAE6FD' : '#E5E7EB', color: '#111', border: '1px solid #9CA3AF', height: TH, fontSize: 12, fontWeight: 800, cursor: 'pointer', userSelect: 'none' } }, tbColLetra(c),
@@ -57038,6 +57055,7 @@ function TbGrelha(p) {
       style: { position: 'sticky', left: 0, zIndex: 2, background: r >= sel.r0 && r <= sel.r1 ? '#BAE6FD' : '#E5E7EB', color: '#111', border: '1px solid #9CA3AF', fontSize: 12, fontWeight: 800, width: 40, minWidth: 40, cursor: 'pointer', userSelect: 'none' } }, r + 1,
       tbH('div', { 'data-alca': 'l', 'aria-label': 'Redimensionar a linha ' + (r + 1), onPointerDown: function (e) { e.preventDefault(); e.stopPropagation(); setArr({ eixo: 'l', i: r, v0: tbGrAlt(bRef.current, r), x0: e.clientY, atual: null }); }, style: { position: 'absolute', left: 0, bottom: -4, height: 9, width: '100%', cursor: 'row-resize', zIndex: 4 } }))];
     for (var c = 0; c < b.nc; c++) (function (c) {
+      if (ocC[c]) return;
       var f = tbGrFusao(b, r, c); if (f && (f[0] !== r || f[1] !== c)) return;
       var k = tbCelKey(r, c), cel = b.cells[k], v = calc(r, c), dentro = r >= sel.r0 && r <= sel.r1 && c >= sel.c0 && c <= sel.c1, ativa = r === sel.ar && c === sel.ac;
       var editando = ed && ed.desde === 'cel' && ed.r === r && ed.c === c;
@@ -57061,11 +57079,12 @@ function TbGrelha(p) {
     barra, barraFormula,
     tbH('div', { style: { overflow: 'auto', maxHeight: '64vh', border: tbBorda(), borderRadius: 8, background: '#fff' } },
       tbH('table', { style: { borderCollapse: 'separate', borderSpacing: 0, tableLayout: 'fixed', background: '#fff', width: larguraTabela } },
-        tbH('colgroup', null, tbH('col', { style: { width: 40 } }), Array.apply(null, { length: b.nc }).map(function (_, c) { return tbH('col', { key: c, style: { width: larguraDe(c) } }); })),
+        tbH('colgroup', null, tbH('col', { style: { width: 40 } }), Array.apply(null, { length: b.nc }).map(function (_, c) { return ocC[c] ? null : tbH('col', { key: c, style: { width: larguraDe(c) } }); })),
         tbH('thead', null, tbH('tr', null, tbH('th', { style: { position: 'sticky', top: 0, left: 0, zIndex: 5, background: '#D1D5DB', border: '1px solid #9CA3AF', height: TH }, onMouseDown: function () { setSel({ r0: 0, c0: 0, r1: b.nl - 1, c1: b.nc - 1, ar: 0, ac: 0 }); focar(); } }), cabCols)),
         tbH('tbody', null, linhasTr))),
     tbH('div', { style: { display: 'flex', gap: 8, marginTop: 6, flexWrap: 'wrap' } },
       tbH(TbGrBtn, { rot: 'Adicionar 10 linhas', onClick: function () { var nb = bRef.current; aplicar(Object.assign({}, nb, { nl: Math.min(TB_GR_MAX_NL, nb.nl + 10) })); } }, '＋ 10 linhas'),
+      nEsc ? tbH(TbGrBtn, { rot: mostraTodas ? 'Esconder as desmarcadas' : 'Mostrar todas as colunas (' + nEsc + (nEsc === 1 ? ' escondida)' : ' escondidas)'), onClick: function () { setMostraTodas(!mostraTodas); } }, mostraTodas ? 'Esconder as desmarcadas' : 'Mostrar todas as colunas (' + nEsc + (nEsc === 1 ? ' escondida)' : ' escondidas)')) : null,
       tbH(TbGrBtn, { rot: 'Adicionar 3 colunas', onClick: function () { var nb = bRef.current; aplicar(Object.assign({}, nb, { nc: Math.min(TB_GR_MAX_NC, nb.nc + 3) })); } }, '＋ 3 colunas'),
       tbH('span', { style: { color: T.muted, fontSize: 13, fontWeight: 700, alignSelf: 'center' } }, b.nl + ' linhas × ' + b.nc + ' colunas · F2 edita · Ctrl+Z desfaz · Ctrl+D preenche')));
 }
@@ -57177,6 +57196,47 @@ function TbVerGrandeInterno(p) {
       tbH('span', { 'data-paginas': '1', style: { fontWeight: 800, fontSize: 14, flexBasis: '100%' } }, n ? tbRotuloPaginas(n, p.doc.orientacao === 'horizontal' ? 'horizontal' : 'vertical') : 'A preparar…')),
     tbH('div', { style: { padding: 8, width: pg.w * zoom + 16 } }, tbH(TbEscalado, { largura: pg.w, zoom: zoom }, tbH(TbPaginasDoc, { doc: p.doc }))));
 }
+// Ecrã da folha no telemóvel (<700 px): a pré-visualização é o ecrã; barra fixa Imprimir / Colunas / Editar; «⋯» tem o resto.
+// Só leitura: não grava nada por si; as colunas (painel de baixo) alteram os dados como no editor e gravam-se com «Guardar» (ou ao imprimir).
+function TbFolhaMovel(p) {
+  var d = p.dados, pg = TB_PAGE[d.orientacao === 'horizontal' ? 'horizontal' : 'vertical'];
+  var _m = React.useState(false); var menu = _m[0], setMenu = _m[1];
+  var _c = React.useState(false); var colunas = _c[0], setColunas = _c[1];
+  var _g = React.useState(false); var grande = _g[0], setGrande = _g[1];
+  var dirty = JSON.stringify(d) !== p.orig, zoom = Math.max(0.2, Math.min(1.2, (p.larg - 16) / pg.w));
+  var w = tbSemanaIso(d.data_doc);
+  var botao = function (rot, f, extra) { return tbH(TbBtn, Object.assign({ onClick: f, style: { flex: 1, minHeight: 52, fontSize: 16, padding: '0 6px' } }, extra || {}), rot); };
+  var itens = (p.itens || []).filter(Boolean);
+  return tbH('div', { 'data-folha-movel': '1' },
+    tbH(TbBarraTopo, { titulo: d.titulo || 'Sem título', onVoltar: p.onVoltar, direita: tbH(TbBtn, { rot: 'Mais opções', 'data-menu-mais': '1', onClick: function () { setMenu(true); }, style: { minWidth: 48, minHeight: 48 } }, '⋯') }),
+    tbH('div', { style: { padding: '8px 8px 150px' } },
+      tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '0 4px 8px' } },
+        tbH(TbTipoChip, { blocos: d.blocos }), p.estadoDoc === 'impresso' ? tbH(TbChip, { fundo: T.green, cor: '#fff' }, '✓ Impresso') : (p.estadoDoc === 'alterada' ? tbH(TbChip, { fundo: T.red, cor: '#fff' }, 'Alterada depois de impressa') : tbH(TbChip, { fundo: T.orange, cor: '#fff' }, 'Por imprimir')),
+        tbH(TbChip, null, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana : ''))),
+      tbH('div', { 'data-previa-movel': '1', onClick: function () { setGrande(true); } },
+        tbH(TbLimite, { onFechar: p.onVoltar }, tbH(TbEscalado, { largura: pg.w, zoom: zoom, centrar: true }, tbH(TbPaginasDoc, { doc: d }))))),
+    tbH('div', { 'data-barra-movel': '1', className: 'tb-no-print', style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60, background: T.bg, borderTop: tbBorda(), padding: '8px 8px 10px' } },
+      dirty ? tbH('div', { style: { display: 'flex', gap: 8, alignItems: 'center', marginBottom: 8 } },
+        tbH('div', { style: { flex: 1, fontSize: 14, fontWeight: 800, color: T.orange } }, 'Alterações por guardar'),
+        tbH(TbBtn, { pequeno: true, tipo: 'primario', disabled: !!p.ocupado, onClick: p.onGuardar }, p.ocupado ? 'A guardar…' : '💾 Guardar')) : null,
+      tbH('div', { style: { display: 'flex', gap: 8 } },
+        botao('🖨 Imprimir', p.onImprimir, { tipo: 'primario' }),
+        p.colunas ? botao('▦ Colunas', function () { setColunas(true); }) : null,
+        botao('✏️ Editar', p.onEditar))),
+    colunas && p.colunas ? tbH('div', { 'data-colunas-folha': '1', role: 'dialog', 'aria-label': 'Colunas', style: { position: 'fixed', left: 0, right: 0, top: 0, bottom: 0, zIndex: 1600 } },
+      tbH('div', { onClick: function () { setColunas(false); }, style: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,.45)' } }),
+      tbH('div', { style: { position: 'absolute', left: 0, right: 0, bottom: 0, maxHeight: '62vh', overflow: 'auto', background: T.surface, borderTop: '3px solid ' + TB_ACENTO, borderRadius: '16px 16px 0 0', padding: 12 } },
+        tbH('div', { style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 8 } },
+          tbH('div', { style: { flex: 1, fontSize: 18, fontWeight: 900 } }, 'Colunas a imprimir'),
+          tbH(TbBtn, { tipo: 'primario', onClick: function () { setColunas(false); } }, 'Feito')),
+        p.colunas)) : null,
+    menu ? tbH('div', { 'data-menu-movel': '1', role: 'dialog', 'aria-label': 'Mais opções', style: { position: 'fixed', left: 0, right: 0, top: 0, bottom: 0, zIndex: 1600 } },
+      tbH('div', { onClick: function () { setMenu(false); }, style: { position: 'absolute', inset: 0, background: 'rgba(0,0,0,.45)' } }),
+      tbH('div', { style: { position: 'absolute', right: 8, top: 8, left: 8, background: T.surface, border: tbBorda(), borderRadius: 14, padding: 8, display: 'flex', flexDirection: 'column', gap: 6 } },
+        itens.map(function (it) { return tbH(TbBtn, { key: it.rot, tipo: it.tipo, onClick: function () { setMenu(false); it.fn(); }, style: { minHeight: 50, justifyContent: 'flex-start', textAlign: 'left' } }, it.rot); }),
+        tbH(TbBtn, { tipo: 'fantasma', onClick: function () { setMenu(false); } }, 'Fechar'))) : null,
+    grande ? tbH(TbVerGrande, { doc: d, onFechar: function () { setGrande(false); } }) : null);
+}
 function TbBarraGuardar(p) {
   var dirty = JSON.stringify(p.dados) !== p.orig;
   return tbH('div', { className: 'tb-no-print', style: { position: 'fixed', left: 0, right: 0, bottom: 0, zIndex: 60, background: T.bg, borderTop: tbBorda(), padding: '10px 12px', display: 'flex', gap: 10, alignItems: 'center' } },
@@ -57278,6 +57338,22 @@ function TbEditorCalculo(p) {
     tbH(TbBtn, { disabled: p.nova, onClick: p.onDuplicar, title: p.nova ? 'Guarda primeiro' : '' }, '⧉ Duplicar'),
     tbH(TbBtn, { tipo: 'perigo', onClick: p.onApagar }, p.nova ? '🗑 Descartar' : '🗑 Apagar'),
     tbH('input', { ref: fich, type: 'file', accept: '.xlsx,.xls,.csv', 'aria-label': 'Importar ficheiro para a folha de cálculo', style: { display: 'none' }, onChange: function (e) { var f = e.target.files && e.target.files[0]; e.target.value = ''; if (f) importar(f); } }));
+  if (p.movelVer) {
+    var painelMovel = tbH('div', { 'data-colunas': '1' },
+      tbH('div', { style: { display: 'flex', flexDirection: 'column', gap: 4, marginBottom: 10 } }, colsUsadas.map(function (c) {
+        return tbH('label', { key: c, style: { display: 'flex', gap: 12, alignItems: 'center', fontWeight: 700, fontSize: 16, minHeight: 44 } },
+          tbH('input', { type: 'checkbox', checked: !tbGrColOculta(b, c, vzG), style: { width: 26, height: 26 }, 'aria-label': 'Imprimir a coluna ' + cabCol(c),
+            onChange: function (e) { var n = Object.assign({}, b.nao || {}); n[c] = !e.target.checked; poeNao(n); } }), cabCol(c) + (vzG[c] && (b.nao || {})[c] == null ? ' (vazia)' : ''));
+      })),
+      tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' } },
+        tbH(TbBtn, { tipo: 'primario', onClick: ajustarA4 }, '↔ Ajustar à A4'),
+        tbH('span', { style: { fontWeight: 800 } }, 'Letra ≈ ' + ptC + ' pt'),
+        tbH(TbBtn, { rot: 'Letra mais pequena', onClick: function () { mudaEsc(0.9); } }, 'A−'), tbH(TbBtn, { rot: 'Letra maior', onClick: function () { mudaEsc(1.1); } }, 'A+')),
+      ptC < 8 ? tbH('div', { role: 'status', style: { background: '#FDE047', color: '#1a1a1a', border: '2px solid #CA8A04', borderRadius: 10, padding: '6px 10px', fontWeight: 800, marginTop: 8 } }, 'Letra pequena (' + ptC + ' pt, o mínimo é 8): oculta colunas' + (d.orientacao !== 'horizontal' ? ' ou muda para horizontal.' : '.')) : null);
+    return tbH(TbFolhaMovel, { dados: d, orig: p.orig, larg: p.larg, estadoDoc: p.estadoDoc, ocupado: p.ocupado, colunas: painelMovel,
+      onVoltar: p.onVoltar, onImprimir: p.onImprimir, onEditar: p.onEditarMovel, onGuardar: p.onGuardar,
+      itens: [{ rot: '📤 Exportar .xlsx', fn: exportar }, { rot: '📑 Guardar como modelo', fn: p.onModelo }, { rot: '⧉ Duplicar', fn: p.onDuplicar }, { rot: p.nova ? '🗑 Descartar' : '🗑 Apagar', tipo: 'perigo', fn: p.onApagar }] });
+  }
   return tbH('div', null,
     tbH(TbBarraTopo, { titulo: (modo === 'd' ? (p.nova ? 'Nova folha de cálculo' : 'Editar folha de cálculo') : (p.nova ? 'Novo modelo (cálculo)' : 'Editar modelo (cálculo)')), onVoltar: p.onVoltar, direita: tbH(TbBtn, { pequeno: true, tipo: 'primario', rot: 'Ver como sai impresso', onClick: function () { setGrandeC(true); } }, '👁 Ver como sai impresso') }),
     tbH('div', { style: { padding: 12, paddingBottom: 110, maxWidth: 1400, margin: '0 auto' } },
@@ -57433,13 +57509,17 @@ function TbHome(p) {
             tbH(TbBtn, { pequeno: true, onClick: function () { p.onAbrirRascunho(r); } }, 'Abrir'),
             tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { p.onDescartarRascunho(r); } }, 'Descartar'));
         })) : null,
-      tbH(TbSecao, { titulo: 'Por imprimir' + (pendentes.length ? ' (' + pendentes.length + ')' : '') }),
-      tbH(TbLista, { docs: pendentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: p.docs.length ? '✓ Nada por imprimir. As folhas impressas estão no Arquivo.' : 'Ainda não criaste nenhuma folha.' }),
+      pendentes.length ? tbH('div', null,
+        tbH(TbSecao, { titulo: 'Por imprimir (' + pendentes.length + ')' }),
+        tbH(TbLista, { docs: pendentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes })) : null,
+      !pendentes.length ? (p.docs.length   // «Nada por imprimir» só aparece uma vez (na caixa de cima); aqui só a ligação ao Arquivo
+        ? tbH('button', { type: 'button', 'data-ir-arquivo': '1', onClick: p.onArquivo, style: { background: 'none', border: 'none', color: TB_ACENTO, fontWeight: 800, fontSize: 15, fontFamily: 'inherit', cursor: 'pointer', padding: '6px 2px', textDecoration: 'underline' } }, 'As folhas impressas estão no Arquivo →')
+        : tbH('div', { style: { color: T.muted, fontWeight: 700, padding: '10px 2px' } }, 'Ainda não criaste nenhuma folha.')) : null,
       ultimaImpressa ? tbH('div', { 'data-ultima-impressa': ultimaImpressa.id, style: { background: T.surface, border: tbBorda(), borderRadius: 12, padding: 10, marginTop: 6 } },
         tbH('div', { 'data-ultima-abrir': '1', role: 'button', tabIndex: 0, onClick: function () { p.acoes.ver(ultimaImpressa); }, style: { cursor: 'pointer', fontWeight: 800, wordBreak: 'break-word' } }, 'Última impressa: ' + (ultimaImpressa.titulo || 'Sem título')),
         tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' } },
           tbH(TbTipoChip, { blocos: ultimaImpressa.blocos }), tbH(TbEstadoChip, { doc: ultimaImpressa }),
-          tbH(TbChip, null, tbFmt(ultimaImpressa.data_doc) + ' · em ' + tbRotuloPasta(ultimaImpressa.blocos))),
+          tbH(TbChip, null, tbFmt(ultimaImpressa.data_doc))),
         tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
           tbH(TbBtn, { pequeno: true, onClick: function () { p.onRepetirDoc(ultimaImpressa); } }, '↻ Repetir'),
           tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { p.acoes.ver(ultimaImpressa); } }, '👁 Ver'),
@@ -57803,7 +57883,7 @@ function TabelasApp(props) {
   var tiraDaLista = function (setter, id) { setter(function (prev) { return prev.filter(function (x) { return x.id !== id; }); }); };
 
   var novoEditor = function (modo, id, nova, base, dadosServidor, dadosAtuais, origem, recuperado) {
-    return { modo: modo, id: id, nova: nova, base: base, dados: dadosAtuais, orig: JSON.stringify(dadosServidor), guardadoEm: null, origem: origem || 'home', recuperado: !!recuperado };
+    return { modo: modo, id: id, nova: nova, base: base, dados: dadosAtuais, orig: JSON.stringify(dadosServidor), guardadoEm: null, origem: origem || 'home', recuperado: !!recuperado, editarMovel: !!nova || !!recuperado };
   };
   var abrirNovaFolha = function (dados, origem, idFixo) {
     var d = tbNormDados('d', dados);
@@ -58247,6 +58327,11 @@ function TabelasApp(props) {
         atualizaEn(function (p) { return Object.assign({}, p, { leit: r.leitura, opcoes: opcoesIniciais(r.leitura) }); });
         criarPalavra(Object.assign({}, atual, { leit: r.leitura, opcoes: opcoesIniciais(r.leitura) }), r.leitura); return;
       }
+      if (window.innerWidth < 700 && atual.destino === 'novas' && (r.leitura.tipo === 'excel' || r.leitura.tipo === 'csv') && r.leitura.fase === 'revisao' && r.leitura.tabelas.length) {
+        // telemóvel: Excel/CSV vai direto para uma folha de cálculo nova (sem ecrã de revisão); abre na pré-visualização
+        var en2 = Object.assign({}, atual, { leit: r.leitura, fase: 'revisao', opcoes: Object.assign(opcoesIniciais(r.leitura), { tipo: 'calculo' }) });
+        entradaRef.current = en2; setEntrada(en2); executarCriar(false); return;
+      }
       atualizaEn(function (p) { return Object.assign({}, p, { leit: r.leitura, fase: r.leitura.fase, opcoes: opcoesIniciais(r.leitura) }); });
     });
   };
@@ -58538,13 +58623,19 @@ function TabelasApp(props) {
       onCriar: confirmarCriar });
   } else if (ecra === 'editor' && editor) {
     var rowAtual = null; docs.forEach(function (x) { if (editor && x.id === editor.id) rowAtual = x; });
-    conteudo = tbH(tbTemRico(editor.dados.blocos) ? TbEditorWord : (tbTipoFolha(editor.dados.blocos) === 'calculo' ? TbEditorCalculo : TbEditor), { modo: editor.modo, dados: editor.dados, orig: editor.orig, nova: editor.nova, guardadoEm: editor.guardadoEm, recuperado: editor.recuperado, larg: larg, ocupado: !!ocupado,
+    var movelVer = larg < 700 && editor.modo === 'd' && !editor.editarMovel;       // telemóvel: pré-visualização primeiro (o PC não muda)
+    var propsEditor = { movelVer: movelVer, onEditarMovel: function () { setEditor(function (prev) { return prev ? Object.assign({}, prev, { editarMovel: true }) : prev; }); }, modo: editor.modo, dados: editor.dados, orig: editor.orig, nova: editor.nova, guardadoEm: editor.guardadoEm, recuperado: editor.recuperado, larg: larg, ocupado: !!ocupado,
       etiquetas: tbEtiquetas(docs), estadoDoc: rowAtual ? tbEstado(rowAtual) : 'por_imprimir',
       onDados: mudarDados, onRemoverBloco: function (i) { mudarDados({ blocos: tbRemover(editor.dados.blocos, i) }); },
       onFicheirosImagem: adicionarImagens, onColarImagem: colarImagem, onEditarImagem: editarImagem, onColarTabela: colarTabela, onFicheiros: function (fs) { tratarFicheiros(fs, 'editor'); },
       onAviso: function (t, tipo) { mostrar(tipo || 'erro', t); }, onModal: function (m) { setModal(m); }, onConverter: converterParaDocumento, onConverterCalculo: tbTemRico(editor.dados.blocos) ? converterWordParaCalculo : converterParaCalculo, onConverterWord: converterParaWord,
       ricoApi: ricoApiRef, onImportarDocx: importarDocx, onExportarDocx: exportarDocx, onEditarImagemRico: function (path) { editarImagem({ id: null, path: path, rico: true }); },
-      onGuardar: function () { guardar(); }, onVoltar: voltarEditor, onImprimir: imprimirEditor, onModelo: guardarComoModelo, onDuplicar: duplicarEditor, onApagar: apagarEditor });
+      onGuardar: function () { guardar(); }, onVoltar: voltarEditor, onImprimir: imprimirEditor, onModelo: guardarComoModelo, onDuplicar: duplicarEditor, onApagar: apagarEditor };
+    if (movelVer && tbTipoFolha(editor.dados.blocos) !== 'calculo') {
+      conteudo = tbH(TbFolhaMovel, { dados: editor.dados, orig: editor.orig, larg: larg, estadoDoc: propsEditor.estadoDoc, ocupado: propsEditor.ocupado, colunas: null,
+        onVoltar: voltarEditor, onImprimir: imprimirEditor, onEditar: propsEditor.onEditarMovel, onGuardar: function () { guardar(); },
+        itens: [tbTemRico(editor.dados.blocos) ? { rot: '📤 Exportar .docx', fn: exportarDocx } : null, { rot: '📑 Guardar como modelo', fn: guardarComoModelo }, { rot: '⧉ Duplicar', fn: duplicarEditor }, { rot: '🗑 Apagar', tipo: 'perigo', fn: apagarEditor }] });
+    } else conteudo = tbH(tbTemRico(editor.dados.blocos) ? TbEditorWord : (tbTipoFolha(editor.dados.blocos) === 'calculo' ? TbEditorCalculo : TbEditor), propsEditor);
   } else if (ecra === 'impressao') {
     var docsImpr = imprIds.map(function (id) { var r = null; docs.forEach(function (x) { if (x.id === id) r = x; }); return r; }).filter(Boolean).sort(function (a, b) { return a.data_doc < b.data_doc ? -1 : 1; });
     conteudo = tbH(TbImpressao, { docs: docsImpr, onFechar: function () { setEcra(imprVolta === 'impressao' ? 'home' : imprVolta); }, onMarcar: marcarImpresso });
