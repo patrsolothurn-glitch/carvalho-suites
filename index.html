@@ -4,7 +4,7 @@
   NÃO EDITAR ESTE FICHEIRO DIRETAMENTE — as alterações seriam perdidas
   no próximo build. Edita os ficheiros em src/, depois corre:
     node build.js
-  Gerado em: 2026-12-03T06:12:45.784Z
+  Gerado em: 2026-12-03T11:39:25.801Z
 -->
 <html lang="pt">
 <head>
@@ -52,7 +52,7 @@
       text-align:center;padding:24px;font-family:system-ui,sans-serif;
     }
   </style>
-  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-507";</script>
+  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-508";</script>
 </head>
 <body>
   <div id="__cs_rotate_guard">
@@ -55027,6 +55027,14 @@ function tbTipoFolha(blocos) {   // deduz o tipo do conteúdo: não há coluna "
   return t;
 }
 function tbIconeTipo(blocos) { return tbTipoFolha(blocos) === 'calculo' ? '📊' : '📄'; }
+// Os três tipos que o utilizador vê (deduzidos dos blocos; importar de imagem/PDF/CSV não é um tipo: a folha fica num destes três).
+function tbTipoTres(blocos) { var t = 'blocos'; (blocos || []).forEach(function (b) { if (b && b.tipo === 'grelha') t = 'calculo'; }); if (t !== 'calculo' && tbTemRico(blocos)) t = 'word'; return t; }
+function tbRotuloTipo(blocos) { var t = tbTipoTres(blocos); return t === 'calculo' ? '📊 Folha de cálculo (Excel)' : t === 'word' ? '📝 Documento (Word)' : '▦ Blocos livres'; }
+function tbNColunas(blocos) {   // nº de colunas do conteúdo (maior tabela/grelha); 0 se não houver
+  var n = 0; (blocos || []).forEach(function (b) { if (!b) return; var c = b.tipo === 'grelha' ? tbGrUsado(b).c + 1 : (b.tipo === 'tabela' && b.cols ? b.cols.length : 0); if (c > n) n = c; });
+  return n;
+}
+function tbFmtCriado(iso) { var d = new Date(iso); return isNaN(d.getTime()) ? '' : tbPad(d.getDate()) + '.' + tbPad(d.getMonth() + 1) + '.' + d.getFullYear() + ' ' + tbPad(d.getHours()) + ':' + tbPad(d.getMinutes()); }
 // ── xlsx: importar (valores, fórmulas, formatos de número, larguras, alturas, uniões) e exportar ──
 function tbFmtDeXlsx(X, z) {
   if (!z || z === 'General') return null;
@@ -57369,6 +57377,7 @@ function TbEstadoChip(p) {
   if (e === 'alterada') return tbH(TbChip, { fundo: T.red, cor: '#fff' }, 'Alterada depois de impressa');
   return tbH(TbChip, { fundo: T.orange, cor: '#fff' }, 'Por imprimir');
 }
+function TbTipoChip(p) { return tbH('span', { 'data-tipo-rotulo': tbTipoTres(p.blocos) }, tbH(TbChip, { fundo: T.surface2 }, tbRotuloTipo(p.blocos))); }
 function TbCartao(p) {
   var d = p.doc, w = tbSemanaIso(d.data_doc), a = p.acoes;
   var atrasada = d.imprimir_ate && tbPorImprimir(d) && d.imprimir_ate < tbHoje();
@@ -57381,6 +57390,7 @@ function TbCartao(p) {
         tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, marginTop: 2 } }, tbDiaSemana(d.data_doc) + ', ' + tbFmt(d.data_doc) + (w ? ' · KW ' + w.semana + '/' + w.ano : '')))),
     tbH(TbMiniatura, { doc: d, titulo: d.titulo, onVer: function () { a.ver(d); } }),
     tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '8px 0' } },
+      tbH(TbTipoChip, { blocos: d.blocos }),
       tbH(TbEstadoChip, { doc: d }),
       d.etiqueta ? tbH(TbChip, null, '🏷 ' + d.etiqueta) : null,
       d.imprimir_ate ? tbH(TbChip, atrasada ? { fundo: T.red, cor: '#fff' } : null, (atrasada ? 'Atrasada · ' : '') + 'imprimir até ' + tbFmtCurto(d.imprimir_ate)) : null),
@@ -57425,9 +57435,15 @@ function TbHome(p) {
         })) : null,
       tbH(TbSecao, { titulo: 'Por imprimir' + (pendentes.length ? ' (' + pendentes.length + ')' : '') }),
       tbH(TbLista, { docs: pendentes, sel: p.sel, onMarcar: p.onMarcar, acoes: p.acoes, vazio: p.docs.length ? '✓ Nada por imprimir. As folhas impressas estão no Arquivo.' : 'Ainda não criaste nenhuma folha.' }),
-      ultimaImpressa ? tbH('div', { 'data-ultima-impressa': ultimaImpressa.id, style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', background: T.surface, border: tbBorda(), borderRadius: 12, padding: 10, marginTop: 6 } },
-        tbH('div', { style: { flex: 1, minWidth: 180, fontWeight: 800 } }, 'Última impressa: ' + tbIconeTipo(ultimaImpressa.blocos) + ' ' + (ultimaImpressa.titulo || 'Sem título'), tbH('div', { style: { fontSize: 13, color: T.muted } }, tbFmt(ultimaImpressa.data_doc) + ' · em ' + tbRotuloPasta(ultimaImpressa.blocos))),
-        tbH(TbBtn, { pequeno: true, onClick: function () { p.onRepetirDoc(ultimaImpressa); } }, '↻ Repetir')) : null,
+      ultimaImpressa ? tbH('div', { 'data-ultima-impressa': ultimaImpressa.id, style: { background: T.surface, border: tbBorda(), borderRadius: 12, padding: 10, marginTop: 6 } },
+        tbH('div', { 'data-ultima-abrir': '1', role: 'button', tabIndex: 0, onClick: function () { p.acoes.ver(ultimaImpressa); }, style: { cursor: 'pointer', fontWeight: 800, wordBreak: 'break-word' } }, 'Última impressa: ' + (ultimaImpressa.titulo || 'Sem título')),
+        tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '6px 0' } },
+          tbH(TbTipoChip, { blocos: ultimaImpressa.blocos }), tbH(TbEstadoChip, { doc: ultimaImpressa }),
+          tbH(TbChip, null, tbFmt(ultimaImpressa.data_doc) + ' · em ' + tbRotuloPasta(ultimaImpressa.blocos))),
+        tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
+          tbH(TbBtn, { pequeno: true, onClick: function () { p.onRepetirDoc(ultimaImpressa); } }, '↻ Repetir'),
+          tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { p.acoes.ver(ultimaImpressa); } }, '👁 Ver'),
+          tbH(TbBtn, { pequeno: true, onClick: function () { p.acoes.abrir(ultimaImpressa); } }, '✏️ Abrir / Editar'))) : null,
       tbH('div', { style: { display: 'flex', gap: 10, marginTop: 14, flexWrap: 'wrap' } },
         tbH(TbBtn, { onClick: p.onArquivo, style: { flex: 1, minWidth: 150 } }, '🗂 Arquivo'),
         tbH(TbBtn, { onClick: p.onModelos, style: { flex: 1, minWidth: 150 } }, '📑 Modelos'),
@@ -57497,6 +57513,7 @@ function TbLixo(p) {
     var dias = tbDiasNoLixo(r), restam = Math.max(0, TB_LIXO_DIAS - dias), nome = modo === 'd' ? (tbIconeTipo(r.blocos) + ' ' + (r.titulo || 'Sem título')) : ('📑 ' + r.nome);
     return tbH('div', { key: r.id, 'data-lixo': r.id, style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 10, marginBottom: 10 } },
       tbH('div', { style: { fontSize: 17, fontWeight: 900, wordBreak: 'break-word' } }, nome),
+      tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 6 } }, tbH(TbTipoChip, { blocos: r.blocos }), modo === 'd' ? tbH(TbEstadoChip, { doc: r }) : null),
       tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, margin: '2px 0 8px' } }, (modo === 'd' ? tbFmt(r.data_doc) + ' · ' : '') + 'no Lixo há ' + dias + (dias === 1 ? ' dia' : ' dias') + (restam ? ' · ainda ' + restam + ' dias' : ' · já passou o prazo de ' + TB_LIXO_DIAS + ' dias')),
       tbH('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
         tbH(TbBtn, { tipo: 'primario', onClick: function () { p.onRestaurar(modo, r); } }, '↩ Restaurar'),
@@ -57522,9 +57539,14 @@ function TbModelos(p) {
           tbH(TbFolhaMini, { dados: { titulo: m.nome, data_doc: '', orientacao: m.orientacao, etiqueta: '', blocos: tbNormBlocos(m.blocos) }, largura: 76, altura: 106, semAviso: true, semImagens: true }),
           tbH('div', { style: { flex: 1, minWidth: 0 } },
             tbH('div', { style: { fontSize: 17, fontWeight: 900, wordBreak: 'break-word' } }, m.nome),
-            tbH('div', { style: { fontSize: 14, color: T.muted, fontWeight: 700, marginBottom: 8 } }, m.orientacao === 'horizontal' ? 'A4 horizontal' : 'A4 vertical'),
+            tbH('div', { 'data-modelo-info': m.id, style: { display: 'flex', gap: 6, flexWrap: 'wrap', margin: '4px 0 8px' } },
+              tbH(TbTipoChip, { blocos: m.blocos }),
+              tbH(TbChip, null, m.orientacao === 'horizontal' ? 'A4 horizontal' : 'A4 vertical'),
+              tbNColunas(m.blocos) ? tbH(TbChip, null, tbNColunas(m.blocos) + (tbNColunas(m.blocos) === 1 ? ' coluna' : ' colunas')) : null,
+              m.criado ? tbH(TbChip, null, 'criado ' + tbFmtCriado(m.criado)) : null),
             tbH('div', { style: { display: 'flex', gap: 6, flexWrap: 'wrap' } },
               tbH(TbBtn, { pequeno: true, tipo: 'primario', onClick: function () { p.onUsar(m); } }, 'Usar'),
+              tbH(TbBtn, { pequeno: true, onClick: function () { p.onVer(m); } }, '👁 Ver'),
               tbH(TbBtn, { pequeno: true, onClick: function () { p.onEditar(m); } }, '✏️ Editar'),
               tbH(TbBtn, { pequeno: true, onClick: function () { p.onDuplicar(m); } }, '⧉ Duplicar'),
               tbH(TbBtn, { pequeno: true, tipo: 'perigo', onClick: function () { p.onApagar(m); } }, '🗑 Apagar'))));
@@ -57605,7 +57627,10 @@ function TbImpressao(p) {
           var feitas = x.docs.every(function (d) { return tbEstado(d) === 'impresso'; });
           return tbH('div', { key: x.or, 'data-grupo': x.or, style: { background: T.surface, border: tbBorda(), borderRadius: 14, padding: 12, marginBottom: 10 } },
             tbH('div', { style: { fontSize: 18, fontWeight: 900, marginBottom: 6 } }, x.rot + ' (' + x.docs.length + ')', feitas ? tbH(TbChip, { fundo: T.green, cor: '#fff', style: { marginLeft: 8 } }, '✓ impressas') : null),
-            tbH('div', { style: { color: T.muted, fontWeight: 700, marginBottom: 8 } }, x.docs.map(function (d) { return d.titulo || 'Sem título'; }).join(' · ')),
+            tbH('div', { style: { marginBottom: 8 } }, x.docs.map(function (d) {
+              return tbH('div', { key: d.id, 'data-fila-doc': d.id, style: { display: 'flex', gap: 6, flexWrap: 'wrap', alignItems: 'center', marginBottom: 4 } },
+                tbH('span', { style: { color: T.muted, fontWeight: 800 } }, d.titulo || 'Sem título'), tbH(TbTipoChip, { blocos: d.blocos }), tbH(TbEstadoChip, { doc: d }));
+            })),
             tbH(TbBtn, { tipo: 'primario', onClick: function () { setGi(i); } }, 'Abrir para imprimir'));
         })));
   }
@@ -57651,6 +57676,8 @@ function TabelasApp(props) {
   var cargaRef = React.useRef(carga); cargaRef.current = carga;
   var ocupadoRef = React.useRef(''); ocupadoRef.current = ocupado;
   var avisouRasc = React.useRef(false);
+  var gravaModRef = React.useRef(false);
+  var _vm = React.useState(''); var verModelo = _vm[0], setVerModelo = _vm[1];
   var uid = (profile && profile.id) || '';
   var _u = React.useState({}); var urlsMap = _u[0], setUrlsMap = _u[1];
   var urlsRef = React.useRef(urlsMap); urlsRef.current = urlsMap;
@@ -58018,9 +58045,10 @@ function TabelasApp(props) {
       { rot: 'Cancelar', tipo: 'fantasma', fn: function () { setModal(null); } }] });
   };
   var duplicarModelo = function (m) {
-    setOcupado('A duplicar…');
+    if (ocupadoRef.current || gravaModRef.current) return;     // duplo toque: não cria dois modelos
+    gravaModRef.current = true; setOcupado('A duplicar…');
     tbInserir(db, TB_MODS, { member_id: owner, nome: (m.nome + ' (cópia)').slice(0, 200), orientacao: m.orientacao, blocos: tbClonaBlocos(m.blocos, false) }).then(function (r) {
-      setOcupado('');
+      gravaModRef.current = false; setOcupado('');
       if (r.erro) { mostrar('erro', tbTextoErro('duplicar o modelo', r.erro, true)); return; }
       trocaNaLista(setModelos, r.row); mostrar('ok', 'Modelo duplicado.');
     });
@@ -58053,9 +58081,10 @@ function TabelasApp(props) {
     var erroB = tbValidaBlocos(ed.dados.blocos); if (erroB) { mostrar('erro', erroB); return; }
     setModal({ titulo: 'Guardar como modelo', campos: [{ k: 'nome', rot: 'Nome do modelo', tipo: 'text', valor: ed.dados.titulo || '', max: 200, obrigatorio: true }, { k: 'manter', rot: 'Manter o conteúdo das linhas', tipo: 'checkbox', valor: false }], botoes: [
       { rot: 'Guardar modelo', tipo: 'primario', exigeValido: true, fn: function (v) {
-        setModal(null); setOcupado('A guardar o modelo…');
+        if (ocupadoRef.current || gravaModRef.current) return;   // duplo toque em «Guardar modelo»: só grava uma vez
+        gravaModRef.current = true; setModal(null); setOcupado('A guardar o modelo…');
         tbInserir(db, TB_MODS, { member_id: owner, nome: String(v.nome).trim().slice(0, 200), orientacao: ed.dados.orientacao, blocos: tbClonaBlocos(tbSemImagens(ed.dados.blocos), !v.manter) }).then(function (r) {
-          setOcupado('');
+          gravaModRef.current = false; setOcupado('');
           if (r.erro) { mostrar('erro', tbTextoErro('guardar o modelo', r.erro, true)); return; }
           trocaNaLista(setModelos, r.row); mostrar('ok', 'Modelo «' + r.row.nome + '» guardado.' + (tbCaminhosImagens(ed.dados.blocos).length ? ' (As imagens não entram nos modelos.)' : ''));
         });
@@ -58527,7 +58556,7 @@ function TabelasApp(props) {
     conteudo = tbH(TbLixo, { lixo: lixo, onEsvaziar: esvaziarLixo, onRestaurar: restaurarDoLixo, onApagarDeVez: apagarDeVez, onVoltar: function () { setEcra('home'); } });
   } else if (ecra === 'modelos') {
     conteudo = tbH(TbModelos, { modelos: modelos, onVoltar: function () { setEcra('home'); }, onNovo: function () { abrirNovoModelo({ nome: '', orientacao: 'vertical', blocos: [tbNovoBlocoTabela()] }, 'modelos'); },
-      onUsar: usarModelo, onEditar: function (m) { abrirExistente('m', m, 'modelos'); }, onDuplicar: duplicarModelo, onApagar: function (m) { apagarItem('m', m, null); } });
+      onUsar: usarModelo, onVer: function (m) { setVerModelo(m.id); }, onEditar: function (m) { abrirExistente('m', m, 'modelos'); }, onDuplicar: duplicarModelo, onApagar: function (m) { apagarItem('m', m, null); } });
   } else {
     var rascunhos = tbRascListar().sort(function (a, b) { return a.obj.quando < b.obj.quando ? 1 : -1; });
     conteudo = tbH(TbHome, { docs: docs, sel: sel, onMarcar: marcar, acoes: acoes, rascunhos: rascunhos, onAbrirRascunho: abrirRascunho, onDescartarRascunho: descartarRascunho,
@@ -58546,6 +58575,7 @@ function TabelasApp(props) {
     conteudo,
     mostraBarraSel ? tbH(TbBarraSel, { n: selDocs.length, onImprimir: function () { abrirImpressao(selDocs, ecra); }, onLimpar: function () { setSel({}); } }) : null,
     modal ? tbH(TbDialogo, { key: modal.titulo + (modal.texto || ''), titulo: modal.titulo, texto: modal.texto, campos: modal.campos, botoes: modal.botoes }) : null,
+    verModelo ? (function () { var mv = null; modelos.forEach(function (x) { if (x.id === verModelo) mv = x; }); return mv ? tbH(TbVerGrande, { doc: { titulo: mv.nome, data_doc: '', orientacao: mv.orientacao, etiqueta: '', blocos: tbNormBlocos(mv.blocos) }, onFechar: function () { setVerModelo(''); } }) : null; })() : null,
     verDoc ? (function () { var rowV = null; docs.forEach(function (x) { if (x.id === verDoc) rowV = x; }); return rowV ? tbH(TbVerGrande, { doc: tbDadosFolha(rowV), onImprimir: function () { var id = verDoc; setVerDoc(''); abrirImpressao([id], ecra); }, onFechar: function () { setVerDoc(''); } }) : null; })() : null,
     imgEd ? tbH(TbEditorImagemModal, { blob: imgEd.blob, onCancelar: function () { setImgEd(null); }, onGuardar: guardarImagemEditada }) : null));
 }
