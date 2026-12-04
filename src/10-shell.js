@@ -330,6 +330,17 @@ function CarvalhoSuite() {
   var myEmoji = profile && profile.is_admin ? '👑' : '👤';
   var isAdmin = !!(profile && profile.is_admin);
   window.__cs_admin = isAdmin;
+  // Recuperação: estado { ativo, data_operacao } lido de recup_config (null = sem linha / ainda por ler / falhou)
+  var _useStateRecup = (0, _react.useState)(null),
+    recupEstado = _useStateRecup[0],
+    setRecupEstado = _useStateRecup[1];
+  (0, _react.useEffect)(function () {
+    if (!isAdmin || screen === 'login' || typeof window.recupLerEstado !== 'function') return;
+    window.recupLerEstado().then(function (e) { setRecupEstado(e); }).catch(function (err) {
+      console.error('[recup] ler estado para o menu:', err);
+      setRecupEstado(null);
+    });
+  }, [isAdmin, screen === 'hub', screen === 'definicoes']);
   var myAvatarEmoji = {
     patricio: '👨‍💼',
     esposa: '👩',
@@ -340,6 +351,7 @@ function CarvalhoSuite() {
   var visApps = isAdmin
     ? APPS_DATA
     : APPS_DATA.filter(function (a) { return !a.adminOnly && myAllowedApps.includes(a.id); });
+  if (recupEstado && recupEstado.ativo === false) visApps = visApps.filter(function (a) { return a.id !== 'recup'; });
   var myReadNotifs = (profile && profile.read_notifications) || [];
   var _useStateEscolarPendentes = (0, _react.useState)(0),
     _useStateEscolarPendentes2 = _slicedToArray(_useStateEscolarPendentes, 2),
@@ -1514,6 +1526,7 @@ function CarvalhoSuite() {
     if (activeApp === 'notas' && (isAdmin || myAllowedApps.includes('notas'))) return /*#__PURE__*/React.createElement(NotasApp, { profile: profile, onBack: function() { setApp(null); } });
     if (activeApp === 'fitness' && isAdmin) return /*#__PURE__*/React.createElement(FitnessApp, { profile: profile, onBack: function() { setApp(null); } });
     if (activeApp === 'saude' && isAdmin) return /*#__PURE__*/React.createElement(SaudeApp, { profile: profile, onBack: function() { setApp(null); } });
+    if (activeApp === 'recup' && isAdmin && !(recupEstado && recupEstado.ativo === false)) return /*#__PURE__*/React.createElement(RecupApp, { profile: profile, onEstado: setRecupEstado, onBack: function() { setApp(null); } });
     if (activeApp === 'tabelas' && isAdmin) return /*#__PURE__*/React.createElement(TabelasApp, { profile: profile, onBack: function() { setApp(null); } });
     if (activeApp === 'escolar') return /*#__PURE__*/React.createElement(EscolarApp, _extends({
       onBack: goBack,
@@ -2061,6 +2074,7 @@ function CarvalhoSuite() {
     style: { padding: '14px 16px' }
   },
   isAdmin && React.createElement(KotdAdmin, null),
+  isAdmin && React.createElement(RcInterruptorSuite, { userId: profile && profile.id, ativo: recupEstado ? recupEstado.ativo : true, onChange: function (a) { setRecupEstado(Object.assign({}, recupEstado || { data_operacao: null }, { ativo: a })); } }),
   React.createElement("p", {
     style: { color: T.gold, fontWeight: 800, fontSize: 12, textTransform: 'uppercase', letterSpacing: '0.6px', marginBottom: 10 }
   }, "Diagnóstico & Manutenção"),
@@ -3452,7 +3466,7 @@ function CarvalhoSuite() {
     style: {
       padding: '14px 16px'
     }
-  }, /*#__PURE__*/React.createElement("p", {
+  }, isAdmin && recupEstado && /*#__PURE__*/React.createElement(RcCartaoHub, { estado: recupEstado, onAbrir: function() { setApp('recup'); } }), /*#__PURE__*/React.createElement("p", {
     style: {
       color: T.muted,
       fontSize: 10,

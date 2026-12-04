@@ -101,6 +101,7 @@ const SRC_FILES = [
   'src/24-app-saude.js',
   'src/25-app-tabelas.js',
   'src/26-app-hauswart-docs.js',
+  'src/27-app-recup.js',
   'src/10-shell.js', 'src/tail.html',
   'build.js', 'deploy.js',
 ];
