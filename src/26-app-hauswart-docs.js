@@ -6,6 +6,7 @@
 //   Modelos  — textos de avisos (Ferien, etc.) com a linha de datas «{VON}» / «{BIS}»; usar = escolher as datas e imprimir uma folha A4.
 //   Arquivo  — cópia EXATA de cada aviso impresso (texto final + datas). Não se edita; reimprime-se sempre a cópia guardada.
 //   Ficheiros — PDF, Word (.doc/.docx) e fotos (galeria ou câmara) no bucket privado; só o caminho fica na tabela (até 10 MB).
+//   Digitalizar — scanner de papéis: várias fotos → UM PDF gerado no telemóvel (JS puro, sem bibliotecas) e gravado como um Ficheiro.
 // Regras: nunca .catch() direto numa query do Supabase (hwdExec usa .then(a, b) sobre o builder); toda a escrita verifica o resultado,
 // faz console.error('[hwdocs] …') e mostra o erro no ecrã; o que se imprime é gravado no Arquivo ANTES de chamar window.print();
 // nada de base64 nem de dados pessoais no código; autoComplete="off" em todos os campos.
@@ -245,6 +246,191 @@
       var nota = String((ficha && ficha.nota) || '').trim();
       return { titulo: String(ficha.titulo).trim(), tipo: ficha.tipo, nota: nota || null, storage_path: caminho, nome_original: nomeOriginal || null, mime: mime || null, tamanho: tamanho };
     }
+
+    // ── Scanner (Digitalizar → PDF): lista de páginas, filtros de imagem e gerador de PDF em JS puro ──
+    var HWD_SCAN_MAX = 20;                 // páginas por documento
+    var HWD_SCAN_LADO = 1800;              // lado maior de cada página em memória (a foto original larga-se logo)
+    var HWD_SCAN_MINI = 520;               // lado maior das miniaturas
+    var HWD_SCAN_FILTROS = [{ v: 'cor', l: 'Cor' }, { v: 'cinza', l: 'Cinza' }, { v: 'doc', l: 'Documento' }];
+    var HWD_SCAN_PASSOS = [[0.72, 1], [0.6, 0.85], [0.5, 0.7], [0.4, 0.6]];   // [qualidade JPEG, escala] por ordem
+    var HWD_PDF_LIMITE = 10400000;         // um pouco abaixo dos 10 MB do bucket
+    function hwdScanTituloPadrao(d) {
+      d = d || new Date();
+      return 'Digitalização ' + hwdPad(d.getDate()) + '.' + hwdPad(d.getMonth() + 1) + '.' + d.getFullYear();
+    }
+    function hwdScanNomeFicheiro(titulo) {
+      var base = String(titulo == null ? '' : titulo).trim() || 'Digitalização';
+      return hwdNomeSeguro(base + '.pdf');
+    }
+    function hwdScanAdicionar(paginas, novas, max) {
+      max = max || HWD_SCAN_MAX;
+      var livre = Math.max(0, max - paginas.length);
+      return { paginas: paginas.concat(novas.slice(0, livre)), ignoradas: Math.max(0, novas.length - livre) };
+    }
+    function hwdScanMover(paginas, i, dir) {
+      var j = i + dir;
+      if (i < 0 || j < 0 || i >= paginas.length || j >= paginas.length) return paginas;
+      var c = paginas.slice(), t = c[i]; c[i] = c[j]; c[j] = t;
+      return c;
+    }
+    function hwdScanRodar(paginas, i) {
+      if (i < 0 || i >= paginas.length) return paginas;
+      var c = paginas.slice(); c[i] = Object.assign({}, c[i], { rot: ((c[i].rot || 0) + 90) % 360 });
+      return c;
+    }
+    function hwdScanFiltroUma(paginas, i, f) {
+      if (i < 0 || i >= paginas.length) return paginas;
+      var c = paginas.slice(); c[i] = Object.assign({}, c[i], { filtro: f });
+      return c;
+    }
+    function hwdScanFiltroTodas(paginas, f) {
+      return paginas.map(function (p) { return Object.assign({}, p, { filtro: f }); });
+    }
+    function hwdScanApagar(paginas, i) {
+      if (i < 0 || i >= paginas.length) return { paginas: paginas, apagada: null, indice: -1 };
+      return { paginas: paginas.slice(0, i).concat(paginas.slice(i + 1)), apagada: paginas[i], indice: i };
+    }
+    function hwdScanDesfazer(paginas, apagada, indice) {
+      if (!apagada || paginas.length >= HWD_SCAN_MAX) return paginas;
+      var k = Math.max(0, Math.min(indice, paginas.length));
+      return paginas.slice(0, k).concat([apagada], paginas.slice(k));
+    }
+    // dimensões da página depois de rodar
+    function hwdScanDimensoes(p) {
+      var r = (p.rot || 0) % 180 === 90;
+      return { w: r ? p.bh : p.bw, h: r ? p.bw : p.bh };
+    }
+    // Filtro Cinza: luminância
+    function hwdFiltroCinza(d) {
+      for (var i = 0; i < d.length; i += 4) {
+        var g = Math.round(0.299 * d[i] + 0.587 * d[i + 1] + 0.114 * d[i + 2]);
+        d[i] = d[i + 1] = d[i + 2] = g;
+      }
+    }
+    // Filtro Documento (preto e branco): cinzento → correção do fundo local (tira sombras e luz desigual) →
+    // esticar os níveis pelos percentis 2 %/98 % → curva suave (texto escuro, fundo branco, bordos suaves). d = RGBA.
+    function hwdFiltroDocumento(d, w, h) {
+      var n = w * h, gray = new Uint8Array(n), i, x, y;
+      for (i = 0; i < n; i++) gray[i] = Math.round(0.299 * d[i * 4] + 0.587 * d[i * 4 + 1] + 0.114 * d[i * 4 + 2]);
+      // 1) fundo local: percentil 85 de cada bloco (o papel é a maioria dos pixels), suavizado
+      var B = Math.max(8, Math.round(Math.min(w, h) / 32)), bw = Math.ceil(w / B), bh = Math.ceil(h / B), bg = new Float32Array(bw * bh), by, bx;
+      for (by = 0; by < bh; by++) {
+        for (bx = 0; bx < bw; bx++) {
+          var cnt = new Uint32Array(256), tot = 0, x0 = bx * B, y0 = by * B, x1 = Math.min(w, x0 + B), y1 = Math.min(h, y0 + B);
+          for (y = y0; y < y1; y++) for (x = x0; x < x1; x++) { cnt[gray[y * w + x]]++; tot++; }
+          var alvo = tot * 0.85, acc = 0, v = 0;
+          for (v = 0; v < 256; v++) { acc += cnt[v]; if (acc >= alvo) break; }
+          bg[by * bw + bx] = Math.min(255, v);
+        }
+      }
+      for (var passo = 0; passo < 2; passo++) {
+        var tmp = new Float32Array(bg.length);
+        for (by = 0; by < bh; by++) for (bx = 0; bx < bw; bx++) {
+          var s = 0, c = 0;
+          for (var dy = -1; dy <= 1; dy++) for (var dx = -1; dx <= 1; dx++) {
+            var yy = by + dy, xx = bx + dx;
+            if (yy >= 0 && yy < bh && xx >= 0 && xx < bw) { s += bg[yy * bw + xx]; c++; }
+          }
+          tmp[by * bw + bx] = s / c;
+        }
+        bg = tmp;
+      }
+      var norm = new Uint8Array(n), hist = new Uint32Array(256);
+      for (y = 0; y < h; y++) {
+        var fy = Math.max(0, Math.min(bh - 1, (y + 0.5) / B - 0.5)), y0i = Math.floor(fy), y1i = Math.min(bh - 1, y0i + 1), ty = fy - y0i;
+        for (x = 0; x < w; x++) {
+          var fx = Math.max(0, Math.min(bw - 1, (x + 0.5) / B - 0.5)), x0i = Math.floor(fx), x1i = Math.min(bw - 1, x0i + 1), tx = fx - x0i;
+          var b = (bg[y0i * bw + x0i] * (1 - tx) + bg[y0i * bw + x1i] * tx) * (1 - ty) + (bg[y1i * bw + x0i] * (1 - tx) + bg[y1i * bw + x1i] * tx) * ty;
+          var val = Math.min(255, Math.round(gray[y * w + x] * 255 / Math.max(b, 40)));
+          norm[y * w + x] = val; hist[val]++;
+        }
+      }
+      // 2) percentis 2 % e 98 %
+      var a2 = n * 0.02, a98 = n * 0.98, ac = 0, lo = 0, hi = 255;
+      for (i = 0; i < 256; i++) { ac += hist[i]; if (ac >= a2) { lo = i; break; } }
+      ac = 0;
+      for (i = 0; i < 256; i++) { ac += hist[i]; if (ac >= a98) { hi = i; break; } }
+      if (hi - lo < 50) lo = Math.max(0, hi - 50);          // página quase uniforme: não amplificar ruído
+      var range = Math.max(1, hi - lo);
+      // 3) curva suave (smoothstep entre 25 % e 65 % do intervalo)
+      var lut = new Uint8Array(256);
+      for (i = 0; i < 256; i++) {
+        var t = Math.max(0, Math.min(1, (i - lo) / range)), u = Math.max(0, Math.min(1, (t - 0.25) / 0.4));
+        lut[i] = Math.round(255 * u * u * (3 - 2 * u));
+      }
+      for (i = 0; i < n; i++) { var o = lut[norm[i]]; d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = o; }
+    }
+    function hwdAplicaFiltro(d, w, h, filtro) {
+      if (filtro === 'cinza') hwdFiltroCinza(d);
+      else if (filtro === 'doc') hwdFiltroDocumento(d, w, h);
+    }
+    // ── Gerador de PDF mínimo (sem bibliotecas): cada página = uma imagem JPEG (DCTDecode) numa página A4 ──
+    function hwdAscii(s) {
+      var b = new Uint8Array(s.length);
+      for (var i = 0; i < s.length; i++) b[i] = s.charCodeAt(i) & 255;
+      return b;
+    }
+    function hwdPdfNum(n) { return (Math.round(n * 100) / 100).toFixed(2); }
+    // A4 (595×842 pt) vertical ou horizontal conforme a proporção da imagem; imagem ajustada com margem de 18 pt
+    function hwdPdfGeometria(w, h) {
+      var hor = w > h, W = hor ? 842 : 595, H = hor ? 595 : 842, m = 18, s = Math.min((W - 2 * m) / w, (H - 2 * m) / h);
+      var dw = w * s, dh = h * s;
+      return { W: W, H: H, dw: dw, dh: dh, x: (W - dw) / 2, y: (H - dh) / 2 };
+    }
+    // paginas: [{ jpeg: Uint8Array, w, h }] → Uint8Array com o PDF. Lança Error se os dados não servirem.
+    function hwdPdfConstruir(paginas) {
+      if (!paginas || !paginas.length) throw new Error('PDF sem páginas.');
+      var partes = [], offs = [], len = 0, n = paginas.length, total = 2 + 3 * n, i;
+      var pr = function (x) { var u = typeof x === 'string' ? hwdAscii(x) : x; partes.push(u); len += u.length; };
+      var obj = function (num, corpo) { offs[num] = len; pr(num + ' 0 obj\n' + corpo + '\nendobj\n'); };
+      pr('%PDF-1.4\n'); pr(new Uint8Array([0x25, 0xE2, 0xE3, 0xCF, 0xD3, 0x0A]));
+      var kids = [];
+      for (i = 0; i < n; i++) kids.push((3 + 3 * i) + ' 0 R');
+      obj(1, '<< /Type /Catalog /Pages 2 0 R >>');
+      obj(2, '<< /Type /Pages /Kids [' + kids.join(' ') + '] /Count ' + n + ' >>');
+      for (i = 0; i < n; i++) {
+        var p = paginas[i], jp = p && p.jpeg;
+        if (!jp || jp.length < 4 || jp[0] !== 0xFF || jp[1] !== 0xD8) throw new Error('A página ' + (i + 1) + ' não tem uma imagem JPEG válida.');
+        if (!(p.w > 0 && p.h > 0) || p.w !== Math.floor(p.w) || p.h !== Math.floor(p.h)) throw new Error('A página ' + (i + 1) + ' tem dimensões inválidas.');
+        var g = hwdPdfGeometria(p.w, p.h), base = 3 + 3 * i;
+        var conteudo = 'q ' + hwdPdfNum(g.dw) + ' 0 0 ' + hwdPdfNum(g.dh) + ' ' + hwdPdfNum(g.x) + ' ' + hwdPdfNum(g.y) + ' cm\n/Im0 Do\nQ\n';
+        obj(base, '<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + g.W + ' ' + g.H + '] /Resources << /XObject << /Im0 ' + (base + 2) + ' 0 R >> /ProcSet [/PDF /ImageC] >> /Contents ' + (base + 1) + ' 0 R >>');
+        obj(base + 1, '<< /Length ' + conteudo.length + ' >>\nstream\n' + conteudo + 'endstream');
+        offs[base + 2] = len;
+        pr((base + 2) + ' 0 obj\n<< /Type /XObject /Subtype /Image /Width ' + p.w + ' /Height ' + p.h + ' /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length ' + jp.length + ' >>\nstream\n');
+        pr(jp);
+        pr('\nendstream\nendobj\n');
+      }
+      var xref = len, pad10 = function (v) { var s = String(v); while (s.length < 10) s = '0' + s; return s; };
+      pr('xref\n0 ' + (total + 1) + '\n0000000000 65535 f \n');
+      for (i = 1; i <= total; i++) pr(pad10(offs[i]) + ' 00000 n \n');
+      pr('trailer\n<< /Size ' + (total + 1) + ' /Root 1 0 R >>\nstartxref\n' + xref + '\n%%EOF\n');
+      var out = new Uint8Array(len), pos = 0;
+      for (i = 0; i < partes.length; i++) { out.set(partes[i], pos); pos += partes[i].length; }
+      return out;
+    }
+    // Gera o PDF; se passar do limite, baixa a qualidade/resolução por passos. render(pagina, qualidade, escala) → Promise<{jpeg,w,h}>.
+    // Devolve { bytes, passo } ou { erro } (mensagem clara a pedir para tirar páginas).
+    function hwdScanGerarPdf(paginas, render, limite, progresso) {
+      limite = limite || HWD_PDF_LIMITE;
+      var passo = 0;
+      var tenta = function () {
+        var p = HWD_SCAN_PASSOS[passo], out = [], i = 0;
+        var seguinte = function () {
+          if (i >= paginas.length) {
+            var bytes = hwdPdfConstruir(out);
+            if (bytes.length <= limite) return Promise.resolve({ bytes: bytes, passo: passo, qualidade: p[0], escala: p[1] });
+            passo++;
+            if (passo >= HWD_SCAN_PASSOS.length) return Promise.resolve({ erro: 'O PDF ficou com ' + hwdTamanhoTxt(bytes.length) + ', acima do máximo de 10 MB, mesmo com a qualidade reduzida. Tira algumas páginas e tenta outra vez.', tamanho: bytes.length });
+            return tenta();
+          }
+          if (progresso) progresso(i + 1, paginas.length, passo);
+          return render(paginas[i], p[0], p[1]).then(function (r) { out.push(r); i++; return seguinte(); });
+        };
+        return seguinte();
+      };
+      return tenta();
+    }
     // </HWD-PURE>
 
     // ── Erros: console.error('[hwdocs] …') + aviso visível ──
@@ -415,6 +601,80 @@
         });
       });
     }
+    // ── Scanner: fotos reduzidas em canvas, sempre em memória (nada em localStorage) ──
+    function hwdScanBlobBytes(blob) {
+      if (blob.arrayBuffer) return blob.arrayBuffer().then(function (b) { return new Uint8Array(b); });
+      return new Promise(function (resolve, reject) {
+        var fr = new FileReader();
+        fr.onload = function () { resolve(new Uint8Array(fr.result)); };
+        fr.onerror = function () { reject(fr.error || new Error('Não consegui ler a imagem.')); };
+        fr.readAsArrayBuffer(blob);
+      });
+    }
+    // Descodifica uma foto/blob. `libertar()` larga o bitmap e o ObjectURL.
+    function hwdScanDecodificar(blob) {
+      if (typeof createImageBitmap === 'function') {
+        return createImageBitmap(blob, { imageOrientation: 'from-image' }).then(function (bm) {
+          return { src: bm, w: bm.width, h: bm.height, libertar: function () { if (bm.close) bm.close(); } };
+        });
+      }
+      return new Promise(function (resolve, reject) {
+        var url = URL.createObjectURL(blob), im = new Image();
+        im.onload = function () { resolve({ src: im, w: im.naturalWidth, h: im.naturalHeight, libertar: function () { URL.revokeObjectURL(url); im.src = ''; } }); };
+        im.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Não consegui ler a imagem (formato não suportado?).')); };
+        im.src = url;
+      });
+    }
+    function hwdScanCanvasParaBlob(cv, qualidade) {
+      return new Promise(function (resolve, reject) {
+        cv.toBlob(function (b) {
+          cv.width = 0; cv.height = 0;                                  // liberta a memória do canvas
+          if (b) resolve(b); else reject(new Error('Não consegui gerar a imagem.'));
+        }, 'image/jpeg', qualidade);
+      });
+    }
+    // Foto escolhida → JPEG com o lado maior ≤ 1800 px; o original larga-se logo (fotos de 12 MP não ficam em memória).
+    function hwdScanReduzir(file) {
+      return hwdScanDecodificar(file).then(function (im) {
+        var d = hwdLadoReduzido(im.w, im.h, HWD_SCAN_LADO), cv = document.createElement('canvas');
+        cv.width = d.w; cv.height = d.h;
+        var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, d.w, d.h); cx.drawImage(im.src, 0, 0, d.w, d.h);
+        im.libertar();
+        return hwdScanCanvasParaBlob(cv, 0.9).then(function (blob) { return { blob: blob, w: d.w, h: d.h }; });
+      });
+    }
+    // Página → canvas (rodada e com o filtro aplicado a partir da imagem reduzida: nunca estraga o original em memória)
+    function hwdScanDesenhar(pag, lado) {
+      return hwdScanDecodificar(pag.base).then(function (im) {
+        var rot = (pag.rot || 0) % 360, troca = rot % 180 === 90, rw = troca ? im.h : im.w, rh = troca ? im.w : im.h;
+        var s = Math.min(1, lado / Math.max(rw, rh)), cw = Math.max(1, Math.round(rw * s)), ch = Math.max(1, Math.round(rh * s));
+        var cv = document.createElement('canvas'); cv.width = cw; cv.height = ch;
+        var cx = cv.getContext('2d'); cx.fillStyle = '#fff'; cx.fillRect(0, 0, cw, ch);
+        cx.translate(cw / 2, ch / 2); cx.rotate(rot * Math.PI / 180);
+        cx.drawImage(im.src, -(im.w * s) / 2, -(im.h * s) / 2, im.w * s, im.h * s);
+        im.libertar();
+        if (pag.filtro === 'cinza' || pag.filtro === 'doc') {
+          var id = cx.getImageData(0, 0, cw, ch);
+          hwdAplicaFiltro(id.data, cw, ch, pag.filtro);
+          cx.setTransform(1, 0, 0, 1, 0, 0); cx.putImageData(id, 0, 0);
+        }
+        return cv;
+      });
+    }
+    function hwdScanMiniatura(pag) {
+      return hwdScanDesenhar(pag, HWD_SCAN_MINI).then(function (cv) {
+        return hwdScanCanvasParaBlob(cv, 0.8);
+      }).then(function (b) { return URL.createObjectURL(b); });
+    }
+    // render() para hwdScanGerarPdf: JPEG da página à qualidade/escala pedidas
+    function hwdScanRenderPdf(pag, qualidade, escala) {
+      return hwdScanDesenhar(pag, Math.round(HWD_SCAN_LADO * escala)).then(function (cv) {
+        var w = cv.width, h = cv.height;
+        return hwdScanCanvasParaBlob(cv, qualidade).then(function (b) {
+          return hwdScanBlobBytes(b).then(function (bytes) { return { jpeg: bytes, w: w, h: h }; });
+        });
+      });
+    }
     function useHwdLista(tabela, coluna, asc) {
       var _r = React.useState(null), rows = _r[0], setRows = _r[1];
       var _e = React.useState(''), erro = _e[0], setErro = _e[1];
@@ -512,7 +772,7 @@
     }
     function HdModal(p) {
       return h('div', { className: 'hwd-noprint', style: { position: 'fixed', inset: 0, zIndex: 2500, background: 'rgba(0,0,0,.8)', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 16 } },
-        h('div', { role: 'dialog', 'aria-modal': 'true', style: { background: HD.surface, color: HD.text, width: '100%', maxWidth: 440, borderRadius: 16, border: '2px solid ' + HD.borderStrong, padding: 18 } },
+        h('div', { role: 'dialog', 'aria-modal': 'true', style: { background: HD.surface, color: HD.text, width: '100%', maxWidth: 440, maxHeight: '92vh', overflowY: 'auto', borderRadius: 16, border: '2px solid ' + HD.borderStrong, padding: 18 } },
           h('div', { style: { fontSize: 20, fontWeight: 900, marginBottom: 8 } }, p.titulo),
           p.texto ? h('div', { style: { fontSize: 16, color: HD.muted, marginBottom: 14, whiteSpace: 'pre-wrap' } }, p.texto) : null,
           h('div', { style: { display: 'grid', gap: 10 } }, p.children)));
@@ -881,7 +1141,9 @@
       return h('div', null,
         L.erro ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 12, padding: 12, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + L.erro) : null,
         h('div', { style: { display: 'grid', gap: 10, marginBottom: 12 } },
-          h(HdBtn, { label: '+ Novo ficheiro', kind: 'primary', full: true, onClick: function () { p.onEditar(null, L.recarrega); } }),
+          h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 } },
+            h(HdBtn, { label: '+ Novo ficheiro', kind: 'primary', full: true, onClick: function () { p.onEditar(null, L.recarrega); } }),
+            h(HdBtn, { label: '📷 Digitalizar', kind: 'warn', full: true, onClick: function () { p.onDigitalizar(L.recarrega); } })),
           h('input', { type: 'text', value: q, autoComplete: 'off', placeholder: '🔍 Pesquisar ficheiros', onChange: function (e) { setQ2(e.target.value); }, style: { width: '100%', minHeight: 48, background: HD.field, color: HD.text, border: '2px solid ' + HD.borderStrong, borderRadius: 10, padding: '10px 12px', fontSize: 17 } }),
           h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, [{ v: 'todos', l: 'Todos' }].concat(HWD_TIPOS).map(function (t) {
             var on = tipo === t.v;
@@ -911,6 +1173,204 @@
         link ? h(HdModal, { titulo: link.titulo, texto: 'O navegador bloqueou a abertura automática. Toca para abrir:' },
           h('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer', onClick: function () { setLink(null); }, style: { display: 'block', textAlign: 'center', background: '#fff', color: '#000', borderRadius: 12, padding: '14px 18px', fontSize: 18, fontWeight: 900, textDecoration: 'none', minHeight: 48 } }, '📂 Abrir ficheiro'),
           h(HdBtn, { label: 'Fechar', full: true, onClick: function () { setLink(null); } })) : null);
+    }
+
+    // ── SCANNER (Digitalizar → PDF) ──
+    function HdScanner(p) {
+      var _p = React.useState([]), paginas = _p[0], setPaginas = _p[1];
+      var _o = React.useState(''), ocupado = _o[0], setOcupado = _o[1];
+      var _a = React.useState(null), apagada = _a[0], setApagada = _a[1];
+      var _m = React.useState(''), msg = _m[0], setMsg = _m[1];
+      var _g = React.useState('cor'), gf = _g[0], setGf = _g[1];
+      var _s = React.useState(false), painel = _s[0], setPainel = _s[1];
+      var _f = React.useState(function () { return { titulo: hwdScanTituloPadrao(), tipo: 'outro', nota: '' }; }), f = _f[0], setF = _f[1];
+      var _e = React.useState(''), erroG = _e[0], setErroG = _e[1];
+      var _d = React.useState(false), dlgSair = _d[0], setDlgSair = _d[1];
+      var ref = React.useRef([]), vivo = React.useRef(true), fila = React.useRef(Promise.resolve()), pdfRef = React.useRef(null), apagRef = React.useRef(null);
+      var refCam = React.useRef(null), refGal = React.useRef(null);
+      var revoga = function (url) { if (url) { try { URL.revokeObjectURL(url); } catch (e) { console.warn('[hwdocs] revogar URL:', e); } } };
+      React.useEffect(function () {
+        vivo.current = true;
+        return function () {
+          vivo.current = false;
+          ref.current.forEach(function (x) { revoga(x.thumbUrl); });
+          if (apagRef.current) revoga(apagRef.current.pag.thumbUrl);
+        };
+      }, []);
+      var aplicar = function (nova) { ref.current = nova; setPaginas(nova); pdfRef.current = null; };   // qualquer alteração invalida o PDF já gerado
+      var enfileira = function (fn) {
+        fila.current = fila.current.then(fn).then(null, function (e) { console.error('[hwdocs] miniatura:', e); });
+        return fila.current;
+      };
+      var refreshMini = function (id) {
+        enfileira(function () {
+          var pag = ref.current.filter(function (x) { return x.id === id; })[0];
+          if (!pag || !vivo.current) return null;
+          return hwdScanMiniatura(pag).then(function (url) {
+            var atual = ref.current.filter(function (x) { return x.id === id; })[0];
+            if (!vivo.current || !atual) { revoga(url); return; }
+            if (atual.rot !== pag.rot || atual.filtro !== pag.filtro) { revoga(url); refreshMini(id); return; }
+            var velho = atual.thumbUrl;
+            ref.current = ref.current.map(function (x) { return x.id === id ? Object.assign({}, x, { thumbUrl: url }) : x; });
+            setPaginas(ref.current);
+            if (velho) setTimeout(function () { revoga(velho); }, 200);
+          });
+        });
+      };
+      var limpaApagada = function () { if (apagRef.current) { revoga(apagRef.current.pag.thumbUrl); apagRef.current = null; } setApagada(null); };
+      var adicionar = function (lista) {
+        var arr = Array.prototype.slice.call(lista || []);
+        if (!arr.length) return;
+        var livre = HWD_SCAN_MAX - ref.current.length;
+        if (livre <= 0) { setMsg('Limite de ' + HWD_SCAN_MAX + ' páginas atingido. Apaga uma página para poderes adicionar outra.'); return; }
+        var usar = arr.slice(0, livre), ign = arr.length - usar.length, falhas = [], seq = Promise.resolve();
+        setMsg('');
+        usar.forEach(function (fx, k) {
+          seq = seq.then(function () {
+            if (!vivo.current) return null;
+            setOcupado('A processar foto ' + (k + 1) + ' de ' + usar.length + '…');
+            return hwdScanReduzir(fx).then(function (r) {
+              if (!vivo.current) return;
+              var pag = { id: hwdNovoId(), base: r.blob, bw: r.w, bh: r.h, rot: 0, filtro: gf, thumbUrl: '' };
+              aplicar(hwdScanAdicionar(ref.current, [pag]).paginas);
+              refreshMini(pag.id);
+            }, function (e) { console.error('[hwdocs] ler a foto «' + (fx && fx.name) + '»:', e); falhas.push((fx && fx.name) || 'foto'); });
+          });
+        });
+        seq.then(function () {
+          if (!vivo.current) return;
+          setOcupado('');
+          var m = [];
+          if (falhas.length) m.push('Não consegui ler: ' + falhas.join(', ') + '. Usa fotos JPG ou PNG.');
+          if (ign > 0) m.push('Limite de ' + HWD_SCAN_MAX + ' páginas: ignorei ' + ign + ' foto' + (ign > 1 ? 's' : '') + '.');
+          else if (ref.current.length >= HWD_SCAN_MAX) m.push('Chegaste ao limite de ' + HWD_SCAN_MAX + ' páginas.');
+          setMsg(m.join(' '));
+        });
+      };
+      var escolheu = function (e) {
+        var lista = Array.prototype.slice.call(e.target.files || []);     // copiar ANTES de limpar o valor
+        e.target.value = '';
+        adicionar(lista);
+      };
+      var mover = function (i, dir) { aplicar(hwdScanMover(ref.current, i, dir)); };
+      var rodar = function (i) { var id = ref.current[i].id; aplicar(hwdScanRodar(ref.current, i)); refreshMini(id); };
+      var filtroUma = function (i, v) { var id = ref.current[i].id; aplicar(hwdScanFiltroUma(ref.current, i, v)); refreshMini(id); };
+      var filtroTodas = function (v) { setGf(v); aplicar(hwdScanFiltroTodas(ref.current, v)); ref.current.forEach(function (x) { refreshMini(x.id); }); };
+      var apagar = function (i) {
+        limpaApagada();
+        var r = hwdScanApagar(ref.current, i);
+        if (!r.apagada) return;
+        apagRef.current = { pag: r.apagada, indice: r.indice }; setApagada({ indice: r.indice });
+        aplicar(r.paginas);
+      };
+      var desfazer = function () {
+        var a = apagRef.current; if (!a) return;
+        aplicar(hwdScanDesfazer(ref.current, a.pag, a.indice));
+        apagRef.current = null; setApagada(null);
+        if (!a.pag.thumbUrl) refreshMini(a.pag.id);
+      };
+      var sair = function () {
+        ref.current.forEach(function (x) { revoga(x.thumbUrl); });
+        ref.current = []; limpaApagada(); p.onVoltar();
+      };
+      var voltar = function () { if (ocupado) return; if (ref.current.length) setDlgSair(true); else sair(); };
+      var guardar = function () {
+        var ficha = { titulo: f.titulo, tipo: f.tipo, nota: f.nota };
+        var vf = hwdValidaFicha(ficha);
+        if (!vf.ok) { setErroG(vf.erro); return; }
+        if (!ref.current.length) { setErroG('Adiciona pelo menos uma página.'); return; }
+        setErroG(''); setOcupado('A gerar o PDF…');
+        var nome = hwdScanNomeFicheiro(f.titulo);
+        var obter = pdfRef.current
+          ? Promise.resolve({ bytes: pdfRef.current })
+          : hwdScanGerarPdf(ref.current, hwdScanRenderPdf, HWD_PDF_LIMITE, function (i, n, passo) {
+            if (vivo.current) setOcupado('A gerar o PDF… página ' + i + ' de ' + n + (passo ? ' (qualidade reduzida para caber em 10 MB)' : ''));
+          }).then(function (g) { if (g.erro) return { erro: g.erro }; pdfRef.current = g.bytes; return { bytes: g.bytes }; });
+        obter.then(function (o) {
+          if (!vivo.current) return null;
+          if (o.erro) { setOcupado(''); setErroG(o.erro); return null; }
+          setOcupado('A enviar o PDF…');
+          // MESMO caminho de gravar ficheiro da fase 2: envia → grava a linha → se a linha falhar, desfaz o envio
+          return hwdCriarFicheiro(ficha, new File([o.bytes], nome, { type: 'application/pdf' })).then(function (r) {
+            if (!vivo.current) return;
+            setOcupado('');
+            if (r.erro) {
+              var texto = r.validacao ? r.erro.message : hwdTextoErro(r.op, r.erro, true) + (r.sobra ? '\nO ficheiro enviado ficou no armazenamento: ' + r.sobra : '');
+              setErroG(texto + (r.validacao ? '' : '\nAs páginas continuam aqui: podes tentar outra vez.'));
+              if (!r.validacao) p.notify('error', texto);
+              if (r.excecao && typeof window.mostrarErro === 'function') window.mostrarErro('Hauswart Documentos', r.erro);
+              return;
+            }
+            p.notify('ok', 'PDF guardado em Ficheiros.');
+            ref.current.forEach(function (x) { revoga(x.thumbUrl); });
+            ref.current = []; limpaApagada();
+            p.onGuardado();
+          });
+        }, function (e) {
+          console.error('[hwdocs] gerar o PDF:', e);
+          if (!vivo.current) return;
+          setOcupado(''); setErroG('Não consegui gerar o PDF: ' + ((e && e.message) || e) + '\nAs páginas continuam aqui: podes tentar outra vez.');
+          if (typeof window.mostrarErro === 'function') window.mostrarErro('Hauswart Documentos', e);
+        });
+      };
+      var cheio = paginas.length >= HWD_SCAN_MAX, bloq = !!ocupado;
+      var chipsFiltro = function (atual, onPick, pre) {
+        return h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } }, HWD_SCAN_FILTROS.map(function (x) {
+          var on = atual === x.v;
+          return h('button', { key: x.v, type: 'button', disabled: bloq, onClick: function () { onPick(x.v); }, 'aria-pressed': on, 'aria-label': (pre || '') + x.l, style: { minHeight: 44, padding: '6px 14px', borderRadius: 999, fontSize: 15, fontWeight: 800, cursor: bloq ? 'not-allowed' : 'pointer', background: on ? '#fff' : HD.surface2, color: on ? '#000' : HD.text, border: '2px solid ' + (on ? '#fff' : HD.borderStrong), opacity: bloq ? 0.6 : 1 } }, x.l);
+        }));
+      };
+      return h('div', null,
+        h(HdTopo, { titulo: '📷 Digitalizar', onVoltar: voltar }),
+        ocupado ? h('div', { role: 'status', style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 12, padding: 12, fontWeight: 900, marginBottom: 12 } }, '⏳ ' + ocupado) : null,
+        msg ? h('div', { role: 'alert', style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 12, padding: 12, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + msg) : null,
+        h('div', { style: { fontSize: 16, fontWeight: 900, marginBottom: 8 } }, 'Páginas: ' + paginas.length + ' de ' + HWD_SCAN_MAX),
+        h('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 12 } },
+          h(HdBtn, { label: '📷 Tirar foto', kind: 'primary', disabled: bloq || cheio, onClick: function () { if (refCam.current) refCam.current.click(); } }),
+          h(HdBtn, { label: '🖼️ Galeria', disabled: bloq || cheio, onClick: function () { if (refGal.current) refGal.current.click(); } })),
+        h('input', { ref: refCam, type: 'file', accept: 'image/*', capture: 'environment', autoComplete: 'off', onChange: escolheu, style: { display: 'none' }, 'aria-label': 'Tirar foto' }),
+        h('input', { ref: refGal, type: 'file', accept: 'image/*', multiple: true, autoComplete: 'off', onChange: escolheu, style: { display: 'none' }, 'aria-label': 'Escolher da galeria' }),
+        apagada ? h('div', { role: 'status', style: { display: 'flex', alignItems: 'center', gap: 10, background: HD.surface2, border: '2px solid ' + HD.borderStrong, borderRadius: 12, padding: '8px 10px', marginBottom: 12 } },
+          h('div', { style: { flex: 1, fontWeight: 800 } }, 'Página apagada'),
+          h(HdBtn, { label: '↩️ Desfazer', small: true, disabled: bloq || cheio, onClick: desfazer })) : null,
+        paginas.length === 0 && !ocupado ? h('div', { style: { background: HD.surface, border: '2px dashed ' + HD.borderStrong, borderRadius: 14, padding: 20, textAlign: 'center' } },
+          h('div', { style: { fontSize: 36, marginBottom: 8 } }, '📄'),
+          h('div', { style: { fontSize: 18, fontWeight: 900, marginBottom: 6 } }, 'Ainda não há páginas'),
+          h('div', { style: { fontSize: 15, color: HD.muted } }, 'Tira uma foto a cada folha ou escolhe várias da galeria. No fim guardas tudo num só PDF.')) : null,
+        paginas.length > 0 ? h('div', { style: { marginBottom: 12 } },
+          h('div', { style: { fontSize: 14, fontWeight: 800, color: HD.muted, marginBottom: 6 } }, 'Filtro para todas as páginas'),
+          chipsFiltro(gf, filtroTodas, 'Todas: ')) : null,
+        paginas.map(function (pg, i) {
+          return h('div', { key: pg.id, 'data-pagina': i + 1, style: { background: HD.surface, border: '2px solid ' + HD.border, borderRadius: 14, padding: 10, marginBottom: 12 } },
+            h('div', { style: { fontSize: 16, fontWeight: 900, marginBottom: 8 } }, 'Página ' + (i + 1)),
+            h('div', { style: { background: '#1f1f1f', borderRadius: 10, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 180, overflow: 'hidden', marginBottom: 10 } },
+              pg.thumbUrl ? h('img', { src: pg.thumbUrl, alt: 'Página ' + (i + 1), style: { maxWidth: '100%', maxHeight: 420, width: 'auto', height: 'auto', objectFit: 'contain', display: 'block', background: '#fff' } }) : h('div', { style: { color: HD.muted, fontWeight: 800 } }, 'A preparar…')),
+            h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 } },
+              h(HdBtn, { label: '↑', aria: 'Subir a página ' + (i + 1), small: true, disabled: bloq || i === 0, onClick: function () { mover(i, -1); } }),
+              h(HdBtn, { label: '↓', aria: 'Descer a página ' + (i + 1), small: true, disabled: bloq || i === paginas.length - 1, onClick: function () { mover(i, 1); } }),
+              h(HdBtn, { label: '⟳ Rodar', aria: 'Rodar a página ' + (i + 1), small: true, disabled: bloq, onClick: function () { rodar(i); } }),
+              h(HdBtn, { label: '🗑️', aria: 'Apagar a página ' + (i + 1), kind: 'danger', small: true, disabled: bloq, onClick: function () { apagar(i); } })),
+            chipsFiltro(pg.filtro, function (v) { filtroUma(i, v); }, 'Página ' + (i + 1) + ': '));
+        }),
+        paginas.length > 0 ? h('div', { style: { display: 'grid', gap: 10, marginTop: 6 } },
+          h(HdBtn, { label: '💾 Guardar PDF', kind: 'primary', full: true, disabled: bloq, onClick: function () { setErroG(''); setPainel(true); } }),
+          h(HdBtn, { label: 'Cancelar', full: true, disabled: bloq, onClick: voltar })) : null,
+        painel ? h(HdModal, { titulo: 'Guardar PDF', texto: paginas.length + ' página' + (paginas.length > 1 ? 's' : '') + ' num só PDF.' },
+          h(HdCampo, { label: 'Título', value: f.titulo, onChange: function (v) { setF(function (a) { return Object.assign({}, a, { titulo: v }); }); } }),
+          h('div', null,
+            h('div', { style: { fontSize: 14, fontWeight: 800, color: HD.muted, marginBottom: 6 } }, 'Tipo'),
+            h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap', marginBottom: 10 } }, HWD_TIPOS.map(function (t) {
+              var on = f.tipo === t.v;
+              return h('button', { key: t.v, type: 'button', onClick: function () { setF(function (a) { return Object.assign({}, a, { tipo: t.v }); }); }, 'aria-pressed': on, style: { minHeight: 48, padding: '8px 16px', borderRadius: 12, fontSize: 16, fontWeight: 800, cursor: 'pointer', background: on ? '#fff' : HD.surface2, color: on ? '#000' : HD.text, border: '2px solid ' + (on ? '#fff' : HD.borderStrong) } }, t.l);
+            }))),
+          h(HdCampo, { label: 'Nota (opcional)', value: f.nota, onChange: function (v) { setF(function (a) { return Object.assign({}, a, { nota: v }); }); }, area: true, rows: 2 }),
+          ocupado ? h('div', { role: 'status', style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 800 } }, '⏳ ' + ocupado) : null,
+          erroG ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, whiteSpace: 'pre-wrap' } }, '⚠️ ' + erroG) : null,
+          h(HdBtn, { label: bloq ? 'A guardar…' : (erroG ? '↻ Tentar outra vez' : '✓ Guardar'), kind: 'primary', full: true, disabled: bloq, onClick: guardar }),
+          h(HdBtn, { label: 'Voltar às páginas', full: true, disabled: bloq, onClick: function () { setPainel(false); } })) : null,
+        dlgSair ? h(HdModal, { titulo: 'Perder ' + paginas.length + ' página' + (paginas.length > 1 ? 's' : '') + '?', texto: 'As páginas ainda não foram guardadas. Se saíres agora perdem-se.' },
+          h(HdBtn, { label: 'Perder páginas', kind: 'danger', full: true, onClick: function () { setDlgSair(false); sair(); } }),
+          h(HdBtn, { label: 'Continuar a digitalizar', kind: 'primary', full: true, onClick: function () { setDlgSair(false); } })) : null);
     }
 
     // ── App ──
@@ -963,7 +1423,8 @@
         });
       };
       var corpo;
-      if (view.nome === 'ficheiro') corpo = h(HdFichForm, { key: (view.row && view.row.id) || 'novo', inicial: view.row || {}, editando: !!view.row, guardando: guardando, onGuardar: guardarFicheiro, onVoltar: voltarLista });
+      if (view.nome === 'scanner') corpo = h(HdScanner, { key: 'scanner', notify: notify, onVoltar: voltarLista, onGuardado: function () { if (view.recarrega) view.recarrega(); voltarLista(); } });
+      else if (view.nome === 'ficheiro') corpo = h(HdFichForm, { key: (view.row && view.row.id) || 'novo', inicial: view.row || {}, editando: !!view.row, guardando: guardando, onGuardar: guardarFicheiro, onVoltar: voltarLista });
       else if (view.nome === 'editor') corpo = h(HdEditor, { key: (view.modelo && view.modelo.id) || 'novo', inicial: view.modelo || view.exemplo || {}, editando: !!view.modelo, guardando: guardando, onGuardar: guardarModelo, onVoltar: voltarLista });
       else if (view.nome === 'usar') corpo = h(HdUsar, { key: view.modelo.id, modelo: view.modelo, notify: notify, onVoltar: voltarLista, onImpresso: function () { /* o Arquivo recarrega ao abrir */ } });
       else if (view.nome === 'ver') corpo = h(HdVerArquivo, { key: view.row.id, row: view.row, auto: view.auto, onVoltar: voltarLista });
@@ -977,7 +1438,7 @@
           })),
           tab === 'modelos' ? h(HdModelos, { notify: notify, onUsar: function (m) { setView({ nome: 'usar', modelo: m }); }, onEditar: function (m, ex, recarrega) { setView({ nome: 'editor', modelo: m, exemplo: ex, recarrega: recarrega }); } }) : null,
           tab === 'arquivo' ? h(HdArquivo, { notify: notify, onVer: function (r, auto) { setView({ nome: 'ver', row: r, auto: auto }); } }) : null,
-          tab === 'ficheiros' ? h(HdFicheiros, { notify: notify, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); } }) : null);
+          tab === 'ficheiros' ? h(HdFicheiros, { notify: notify, onDigitalizar: function (recarrega) { setView({ nome: 'scanner', recarrega: recarrega }); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); } }) : null);
       }
       return h('div', { className: 'hwd-app' },
         h('style', null, HWD_CSS),
