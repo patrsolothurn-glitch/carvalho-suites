@@ -143,30 +143,60 @@
       for (var i = 0; i < escalas.length; i++) if (n <= escalas[i][0]) return escalas[i][1];
       return minimo;
     }
-    function hwdLinhasTexto(txt, fs, larg) {
+    function hwdLinhasTexto(txt, fs, larg, folha) {
       if (!txt) return 0;
-      var cpl = Math.max(4, Math.floor((HWD_FOLHA.w - 2 * HWD_FOLHA.padX) / (fs * larg)));
+      folha = folha || HWD_FOLHA;
+      var cpl = Math.max(4, Math.floor((folha.w - 2 * folha.padX) / (fs * larg)));
       var n = 0;
       String(txt).split('\n').forEach(function (l) { n += Math.max(1, Math.ceil(l.length / cpl)); });
       return n;
     }
-    function hwdLayoutFolha(c) {
-      c = c || {};
+    // Nenhuma palavra se parte a meio: se a palavra mais comprida de um bloco não couber na largura da folha,
+    // reduz-se a letra (até HWD_FS_MIN) e só então, como último recurso, se deixa partir (c.quebra[k]).
+    var HWD_FS_MIN = 22;                   // mínimo legível (≈ 16,5 pt em A4)
+    // Largura (px) do texto numa letra de 100 px, estimativa sem DOM (o navegador usa hwdMedirCanvas, que mede de verdade).
+    function hwdMedirHeuristica(txt, peso, esp) {
+      var t = String(txt || ''), w = 0, i, ch;
+      var forte = peso >= 800;
+      for (i = 0; i < t.length; i++) {
+        ch = t.charAt(i);
+        w += (ch !== ch.toLowerCase() || /[0-9]/.test(ch)) ? (forte ? 74 : 70) : (forte ? 60 : 55);
+        w += 100 * (esp || 0);
+      }
+      return w;
+    }
+    function hwdMaiorPalavra(txt) {
+      var maior = '';
+      String(txt == null ? '' : txt).split(/\s+/).forEach(function (w) { if (w.length > maior.length) maior = w; });
+      return maior;
+    }
+    function hwdLayoutFolha(c, folha, medir) {
+      c = c || {}; folha = folha || HWD_FOLHA; medir = medir || hwdMedirHeuristica;
       var blocos = [
-        { k: 'cab', txt: c.cabecalho, larg: 0.7, base: hwdPickFs(c.cabecalho, [[8, 150], [14, 100], [24, 70]], 52) },
-        { k: 'antes', txt: c.texto_antes, larg: 0.56, base: hwdPickFs(c.texto_antes, [[40, 56], [100, 44]], 34) },
-        { k: 'linha', txt: c.linha, larg: 0.62, base: hwdPickFs(c.linha, [[40, 64], [90, 48]], 38) },
-        { k: 'depois', txt: c.texto_depois, larg: 0.56, base: hwdPickFs(c.texto_depois, [[60, 46], [200, 36]], 28) }
+        { k: 'cab', txt: c.cabecalho, larg: 0.7, peso: 900, esp: 0.04, base: hwdPickFs(c.cabecalho, [[8, 150], [14, 100], [24, 70]], 52) },
+        { k: 'antes', txt: c.texto_antes, larg: 0.56, peso: 700, esp: 0, base: hwdPickFs(c.texto_antes, [[40, 56], [100, 44]], 34) },
+        { k: 'linha', txt: c.linha, larg: 0.62, peso: 900, esp: 0, base: hwdPickFs(c.linha, [[40, 64], [90, 48]], 38) },
+        { k: 'depois', txt: c.texto_depois, larg: 0.56, peso: 600, esp: 0, base: hwdPickFs(c.texto_depois, [[60, 46], [200, 36]], 28) }
       ].filter(function (b) { return String(b.txt || '').trim(); });
-      var gap = 40, disp = HWD_FOLHA.h - 2 * HWD_FOLHA.padY, fs = {}, cabe = false, f;
+      var largura = folha.w - 2 * folha.padX, quebra = {};
+      blocos.forEach(function (b) {
+        var palavra = hwdMaiorPalavra(b.txt), w100 = palavra ? medir(palavra, b.peso, b.esp) : 0;
+        var cabe = w100 > 0 ? Math.floor(largura * 0.98 * 100 / w100) : b.base;
+        b.minimo = Math.min(b.base, HWD_FS_MIN);
+        if (cabe >= b.base) return;
+        if (cabe >= HWD_FS_MIN) { b.base = cabe; b.minimo = Math.min(b.minimo, cabe); return; }
+        b.base = Math.min(b.base, HWD_FS_MIN); b.minimo = b.base; quebra[b.k] = true;   // nem no mínimo cabe: só então pode partir
+      });
+      var gap = 40, disp = folha.h - 2 * folha.padY, fs = {}, cabe = false, f;
+      var tam = function (b, fator) { return Math.max(b.minimo, Math.round(b.base * fator)); };
       for (f = 1; f >= 0.499; f -= 0.05) {
         var tot = gap * Math.max(0, blocos.length - 1);
-        blocos.forEach(function (b) { var s = Math.round(b.base * f); tot += hwdLinhasTexto(b.txt, s, b.larg) * s * 1.25; });
+        blocos.forEach(function (b) { var s = tam(b, f); tot += hwdLinhasTexto(b.txt, s, b.larg, folha) * s * 1.25; });
         if (tot <= disp) { cabe = true; break; }
       }
       if (!cabe) f = 0.5;
-      blocos.forEach(function (b) { fs[b.k] = Math.round(b.base * f); });
-      return { fs: fs, cabe: cabe, gap: gap };
+      blocos.forEach(function (b) { fs[b.k] = tam(b, f); });
+      return { fs: fs, cabe: cabe, gap: gap, quebra: quebra };
     }
 
     // ── Ficheiros (fase 2) ──
@@ -778,18 +808,33 @@
           h('div', { style: { display: 'grid', gap: 10 } }, p.children)));
     }
 
+    // Medir o texto com o tipo de letra real da folha (canvas 2D); se falhar, estimativa.
+    var hwdCtxMedir = null;
+    function hwdMedirCanvas(txt, peso, esp) {
+      try {
+        if (!hwdCtxMedir) hwdCtxMedir = document.createElement('canvas').getContext('2d');
+        hwdCtxMedir.font = peso + ' 100px Arial, Helvetica, sans-serif';
+        return hwdCtxMedir.measureText(String(txt)).width + String(txt).length * 100 * (esp || 0);
+      } catch (e) {
+        console.warn('[hwdocs] medir o texto (uso uma estimativa):', e);
+        return hwdMedirHeuristica(txt, peso, esp);
+      }
+    }
+    function hwdLayoutNavegador(c) { return hwdLayoutFolha(c, HWD_FOLHA, hwdMedirCanvas); }
+
     // ── Folha A4 (preto sobre branco, letras grandes, cabe numa folha) ──
     function HdFolha(p) {
-      var c = p.c || {}, L = hwdLayoutFolha(c);
-      var bloco = function (txt, fs, peso, extra) {
+      var c = p.c || {}, L = hwdLayoutNavegador(c);
+      var bloco = function (txt, fs, peso, k, extra) {
         if (!String(txt || '').trim()) return null;
-        return h('div', { style: Object.assign({ fontSize: fs, fontWeight: peso, lineHeight: 1.25, width: '100%', wordBreak: 'break-word', whiteSpace: 'pre-wrap', marginTop: 0 }, extra || {}) }, txt);
+        // palavras inteiras: só parte uma palavra (overflow-wrap) se nem no tamanho mínimo ela couber
+        return h('div', { 'data-bloco': k, style: Object.assign({ fontSize: fs, fontWeight: peso, lineHeight: 1.25, width: '100%', wordBreak: 'normal', overflowWrap: L.quebra[k] ? 'anywhere' : 'normal', hyphens: 'manual', whiteSpace: 'pre-wrap', marginTop: 0 }, extra || {}) }, txt);
       };
       var partes = [
-        bloco(c.cabecalho, L.fs.cab, 900, { letterSpacing: '0.04em', lineHeight: 1.05 }),
-        bloco(c.texto_antes, L.fs.antes, 700),
-        bloco(c.linha, L.fs.linha, 900),
-        bloco(c.texto_depois, L.fs.depois, 600)
+        bloco(c.cabecalho, L.fs.cab, 900, 'cab', { letterSpacing: '0.04em', lineHeight: 1.05 }),
+        bloco(c.texto_antes, L.fs.antes, 700, 'antes'),
+        bloco(c.linha, L.fs.linha, 900, 'linha'),
+        bloco(c.texto_depois, L.fs.depois, 600, 'depois')
       ].filter(Boolean);
       return h('div', { className: 'hwd-folha', style: { width: HWD_FOLHA.w, height: HWD_FOLHA.h, background: '#fff', color: '#000', padding: HWD_FOLHA.padY + 'px ' + HWD_FOLHA.padX + 'px', display: 'flex', flexDirection: 'column', justifyContent: 'center', alignItems: 'center', textAlign: 'center', gap: L.gap, overflow: 'hidden', fontFamily: 'Arial, Helvetica, sans-serif', boxShadow: '0 2px 14px rgba(0,0,0,.5)' } }, partes);
     }
@@ -828,7 +873,7 @@
       var val = hwdValidaModelo(f);
       var prev = hwdConteudoFolha(f, '', '');
       prev.linha = hwdTrocaDatas(hwdNormModelo(f).linha_datas, HWD_PH_DATA, HWD_PH_DATA);
-      var lay = hwdLayoutFolha(prev);
+      var lay = hwdLayoutNavegador(prev);
       var voltar = function () { if (dirty) setDlg(true); else p.onVoltar(); };
       var guardar = function () { setTentou(true); if (!val.ok) return; p.onGuardar(hwdNormModelo(f)); };
       return h('div', null,
@@ -849,6 +894,7 @@
             tentou && !val.ok ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + val.erro) : null,
             val.avisos.map(function (a, i) { return h('div', { key: i, style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ ' + a); }),
             !lay.cabe ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ O texto é muito comprido: pode não caber numa folha A4.') : null,
+            Object.keys(lay.quebra).length ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ Há uma palavra tão comprida que, mesmo com a letra pequena, não cabe na largura da folha: vai ser partida.') : null,
             h('div', { style: { display: 'grid', gap: 10 } },
               h(HdBtn, { label: p.guardando ? 'A guardar…' : '✓ Guardar', kind: 'primary', full: true, disabled: p.guardando, onClick: guardar }),
               h(HdBtn, { label: 'Cancelar', full: true, onClick: voltar }))),
@@ -871,7 +917,7 @@
       var val = hwdValidaDatas(von, bis);
       var conteudo = hwdConteudoFolha(m, von, bis);
       conteudo.linha = hwdTrocaDatas(hwdNormModelo(m).linha_datas, hwdFmtData(von) || HWD_PH_DATA, hwdFmtData(bis) || HWD_PH_DATA);
-      var lay = hwdLayoutFolha(conteudo);
+      var lay = hwdLayoutNavegador(conteudo);
       var campoData = function (rotulo, valor, onChange, vazio) {
         var Pick = typeof HwDatePick === 'function' ? HwDatePick : null;
         return h('div', { style: { border: '3px solid ' + (vazio ? HD.warn : HD.ok), borderRadius: 14, padding: 10, background: vazio ? HD.warnBg : HD.okBg, marginBottom: 12 } },
@@ -906,6 +952,7 @@
             campoData('Bis (fim)', bis, function (v) { setBis(v); setErro(''); }, !bis),
             (erro || (!val.ok && (von || bis))) ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + (erro || val.erro)) : null,
             !lay.cabe ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ O texto é muito comprido: pode não caber numa folha A4.') : null,
+            Object.keys(lay.quebra).length ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ Há uma palavra tão comprida que, mesmo com a letra pequena, não cabe na largura da folha: vai ser partida.') : null,
             h('div', { style: { display: 'grid', gap: 10 } },
               h(HdBtn, { label: ocupado ? 'A guardar no Arquivo…' : '🖨️ Imprimir A4', kind: 'primary', full: true, disabled: !val.ok || ocupado, onClick: imprimir }),
               !val.ok ? h('div', { style: { fontSize: 14, color: HD.warnText, fontWeight: 700 } }, 'Só imprime com as duas datas preenchidas (Bis igual ou depois de Von).') : null,
