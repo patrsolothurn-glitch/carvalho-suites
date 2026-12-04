@@ -868,10 +868,10 @@ function RcFotoNova(p) {
       : null,
     RC_H('div', { style: { display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 16 } },
       RC_H('label', { style: { display: 'block' } },
-        RC_H('input', { type: 'file', accept: 'image/*', capture: 'environment', style: inputOculto, onChange: escolher }),
+        RC_H('input', { type: 'file', autoComplete: 'off', accept: 'image/*', capture: 'environment', style: inputOculto, onChange: escolher }),
         RC_H('div', { style: { textAlign: 'center', background: T.surface2, border: '2px solid ' + T.gold, borderRadius: 14, padding: '16px 8px', fontWeight: 900, cursor: 'pointer' } }, '📷 Tirar foto')),
       RC_H('label', { style: { display: 'block' } },
-        RC_H('input', { type: 'file', accept: 'image/*', style: inputOculto, onChange: escolher }),
+        RC_H('input', { type: 'file', autoComplete: 'off', accept: 'image/*', style: inputOculto, onChange: escolher }),
         RC_H('div', { style: { textAlign: 'center', background: T.surface2, border: '2px solid ' + T.border, borderRadius: 14, padding: '16px 8px', fontWeight: 900, cursor: 'pointer' } }, '🖼️ Da galeria'))),
     RC_H(RcFotoCampos, { tipo: tipo, setTipo: setTipo, angulo: angulo, setAngulo: setAngulo, data: data, setData: setData, nota: nota, setNota: setNota }),
     RC_H(RcBtn, { tipo: 'ouro', grande: true, larga: true, disabled: busy || !file || !data, onClick: guardar }, busy ? 'A enviar…' : 'Guardar foto')
