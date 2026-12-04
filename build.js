@@ -48,6 +48,7 @@ const JS_SECTIONS = [
   '23-app-notas.js', // app Notas Carvalho
   '24-app-saude.js', // app Carvalho Saúde — papéis clínicos e Zeugnis (admin only)
   '25-app-tabelas.js', // app Carvalho Tabelas — folhas A4 de tabelas para imprimir (admin only)
+  '26-app-hauswart-docs.js', // Hauswart · Documentos: Modelos, Arquivo e Ficheiros (admin only, aberto a partir do Início da Hauswart)
   '10-shell.js', // CarvalhoSuite — menu principal, login, Definições, Perfil, Avisos
 ];
 

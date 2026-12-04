@@ -357,6 +357,9 @@ var HauswartApp = function(props) {
   // Hauswart Extra (src/21-app-hauswart-extra.js): só alterna o ecrã, não toca nos dados acima.
   var _useStateExtra = React.useState(false);
   var showExtra = _useStateExtra[0], setShowExtra = _useStateExtra[1];
+  // Documentos (src/26-app-hauswart-docs.js): só alterna o ecrã, não toca nos dados acima.
+  var _useStateDocs = React.useState(false);
+  var showDocs = _useStateDocs[0], setShowDocs = _useStateDocs[1];
 
   var loadHauswartData = function() {
     if (!window.supabaseClient) return;
@@ -561,6 +564,7 @@ var HauswartApp = function(props) {
   }
 
   if (showExtra && typeof HwxApp === 'function') return React.createElement(HwxApp, { profile: profile, onBack: function () { setShowExtra(false); } });
+  if (showDocs && typeof HwdApp === 'function') return React.createElement(HwdApp, { profile: profile, onBack: function () { setShowDocs(false); } });
 
   var unreadArchive = archive.filter(function(a) { return !a.paid; }).length;
 
@@ -590,7 +594,7 @@ var HauswartApp = function(props) {
     ),
     // Content
     React.createElement('div', { style: S.content },
-      tab === 'dash' && React.createElement(HwDash, { works: works, mats: mats, pauschale: pauschale, total: total, totalWork: totalWork, totalMats: totalMats, setTab: setTab, S: S, cfg: cfg }),
+      tab === 'dash' && React.createElement(HwDash, { works: works, mats: mats, pauschale: pauschale, total: total, totalWork: totalWork, totalMats: totalMats, setTab: setTab, S: S, cfg: cfg, onDocs: function() { setShowDocs(true); } }),
       tab === 'work' && React.createElement(HwWorkTab, { works: works, archive: archive, cfg: cfg, updW: updW, S: S }),
       tab === 'mats' && React.createElement(HwMatsTab, { mats: mats, archive: archive, updM: updM, S: S }),
       tab === 'invoice' && React.createElement(HwInvoiceTab, { works: works, mats: mats, cfg: cfg, total: total, totalWork: totalWork, totalMats: totalMats, pauschale: pauschale, beschreibung: beschreibung, referenz: referenz, invLabel: invLabel, updC: updC, onPrint: function() {
@@ -659,7 +663,12 @@ function HwDash(props) {
           React.createElement('div', { style: { fontWeight: 700, color: '#22c55e' } }, hwChf(w.hours * w.rate))
         );
       })
-    )
+    ),
+    // Pasta de documentos (Modelos, Arquivo, Ficheiros): src/26-app-hauswart-docs.js
+    props.onDocs && React.createElement('button', {
+      type: 'button', onClick: props.onDocs,
+      style: { width: '100%', minHeight: 56, marginTop: 16, background: '#e2e8f0', color: '#0f172a', border: '2px solid #f8fafc', borderRadius: 12, fontSize: 18, fontWeight: 800, cursor: 'pointer' }
+    }, '📁 Documentos')
   );
 }
 
