@@ -123,12 +123,63 @@
       };
     }
     // Linha do hwd_arquivo a inserir (impresso_em vem do servidor). { erro } se as datas não servem.
-    function hwdCopiaArquivo(modelo, von, bis) {
+    // `nome` (opcional) = nome no Arquivo; sem ele vale o título do modelo (como antes)
+    function hwdCopiaArquivo(modelo, von, bis, nome) {
       var v = hwdValidaDatas(von, bis);
       if (!v.ok) return { erro: v.erro };
       var c = hwdConteudoFolha(modelo, von, bis);
       if (!c.titulo) return { erro: 'O modelo não tem título.' };
-      return { row: { modelo_id: (modelo && modelo.id) || null, titulo: c.titulo, tipo: c.tipo, conteudo: c, data_de: von, data_ate: bis } };
+      var titulo = c.titulo;
+      if (nome !== undefined && nome !== null) {
+        var vn = hwdValidaNomeArquivo(nome);
+        if (!vn.ok) return { erro: vn.erro };
+        titulo = String(nome).trim();
+      }
+      return { row: { modelo_id: (modelo && modelo.id) || null, titulo: titulo, tipo: c.tipo, conteudo: c, data_de: von, data_ate: bis } };
+    }
+    // Estação do ano pela data de início (aaaa-mm-dd): dez/jan/fev = Inverno, mar-mai = Primavera, jun-ago = Verão, set-nov = Outono.
+    // O ano é o da própria data (dezembro conta para o inverno desse ano). '' se a data não serve.
+    function hwdEstacao(iso) {
+      if (!hwdDataValida(iso)) return '';
+      var mes = Number(String(iso).slice(5, 7)), ano = String(iso).slice(0, 4);
+      var nome = (mes === 12 || mes <= 2) ? 'Inverno' : (mes <= 5 ? 'Primavera' : (mes <= 8 ? 'Verão' : 'Outono'));
+      return nome + ' ' + ano;
+    }
+    // Nome sugerido no Arquivo: «título · Estação ano» (só o título enquanto não há data de início).
+    function hwdNomeSugerido(modelo, von) {
+      var t = String((modelo && modelo.titulo) || '').trim(), e = hwdEstacao(von);
+      return e ? t + ' · ' + e : t;
+    }
+    // Nome final: o que o utilizador escreveu (null = não mexeu → sugestão). Vazio → só o título do modelo (a base não aceita título vazio).
+    function hwdNomeFinal(escrito, modelo, von) {
+      if (escrito === null || escrito === undefined) return hwdNomeSugerido(modelo, von);
+      var n = String(escrito).trim();
+      return n || String((modelo && modelo.titulo) || '').trim();
+    }
+    function hwdValidaNomeArquivo(n) {
+      var t = String(n == null ? '' : n).trim();
+      if (!t) return { ok: false, erro: 'Escreve um nome.' };
+      if (t.length > HWD_MAX.titulo) return { ok: false, erro: 'O nome é demasiado comprido (máx. ' + HWD_MAX.titulo + ' caracteres).' };
+      return { ok: true, erro: '' };
+    }
+    // Do mais recente para o mais antigo (impresso_em) e separado por ano: [{ ano:'2026', itens:[…] }]; sem data fica no fim.
+    function hwdAgrupaPorAno(lista) {
+      var ms = function (r) { var v = r && r.impresso_em; if (v === null || v === undefined || v === '') return null; var t = new Date(v).getTime(); return isNaN(t) ? null : t; };
+      var ord = (lista || []).slice().sort(function (a, b) {
+        var x = ms(a), y = ms(b);
+        if (x === null && y === null) return 0; if (x === null) return 1; if (y === null) return -1; return y - x;
+      });
+      var grupos = [], atual = null;
+      ord.forEach(function (r) {
+        var t = ms(r), ano = t === null ? 'Sem data' : String(new Date(t).getFullYear());
+        if (!atual || atual.ano !== ano) { atual = { ano: ano, itens: [] }; grupos.push(atual); }
+        atual.itens.push(r);
+      });
+      return grupos;
+    }
+    // Texto pesquisável de uma linha do Arquivo: nome, datas (dd.mm.aaaa e aaaa-mm-dd) e quando foi impresso
+    function hwdTextoPesquisaArquivo(r) {
+      return [r && r.titulo, hwdLinhaArquivo(r), r && r.data_de, r && r.data_ate, r && r.impresso_em ? String(r.impresso_em).slice(0, 10) : ''].join(' ');
     }
     function hwdLinhaArquivo(row) {
       var de = hwdFmtData(row && row.data_de), ate = hwdFmtData(row && row.data_ate), imp = hwdFmtTs(row && row.impresso_em);
@@ -958,7 +1009,10 @@
       var _b = React.useState(''), bis = _b[0], setBis = _b[1];
       var _e = React.useState(''), erro = _e[0], setErro = _e[1];
       var _o = React.useState(false), ocupado = _o[0], setOcupado = _o[1];
+      var _nm = React.useState(null), nomeEsc = _nm[0], setNomeEsc = _nm[1];     // null = ainda não mexeu: acompanha a sugestão
       var trava = React.useRef(false);
+      var sugerido = hwdNomeSugerido(m, von);
+      var nomeCampo = nomeEsc === null ? sugerido : nomeEsc;
       var val = hwdValidaDatas(von, bis);
       var conteudo = hwdConteudoFolha(m, von, bis);
       conteudo.linha = hwdTrocaDatas(hwdNormModelo(m).linha_datas, hwdFmtData(von) || HWD_PH_DATA, hwdFmtData(bis) || HWD_PH_DATA);
@@ -976,7 +1030,7 @@
         if (trava.current) return;
         var v = hwdValidaDatas(von, bis);
         if (!v.ok) { setErro(v.erro); p.notify('error', v.erro); return; }
-        var cp = hwdCopiaArquivo(m, von, bis);
+        var cp = hwdCopiaArquivo(m, von, bis, hwdNomeFinal(nomeEsc, m, von));
         if (cp.erro) { setErro(cp.erro); p.notify('error', cp.erro); return; }
         setErro(''); trava.current = true; setOcupado(true);
         // PRIMEIRO grava a cópia no Arquivo; só se gravar é que imprime.
@@ -998,6 +1052,7 @@
             (erro || (!val.ok && (von || bis))) ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + (erro || val.erro)) : null,
             !lay.cabe ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ O texto é muito comprido: pode não caber numa folha A4.') : null,
             Object.keys(lay.quebra).length ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ Há uma palavra tão comprida que, mesmo com a letra pequena, não cabe na largura da folha: vai ser partida.') : null,
+            h(HdCampo, { label: 'Nome no Arquivo (opcional)', value: nomeCampo, onChange: function (v) { setNomeEsc(v); }, placeholder: m.titulo, dica: 'Serve para distinguir avisos com o mesmo título. Se o apagares, fica só «' + m.titulo + '».' }),
             h('div', { style: { display: 'grid', gap: 10 } },
               h(HdBtn, { label: ocupado ? 'A guardar no Arquivo…' : '🖨️ Imprimir A4', kind: 'primary', full: true, disabled: !val.ok || ocupado, onClick: imprimir }),
               !val.ok ? h('div', { style: { fontSize: 14, color: HD.warnText, fontWeight: 700 } }, 'Só imprime com as duas datas preenchidas (Bis igual ou depois de Von).') : null,
@@ -1095,11 +1150,24 @@
       var _t = React.useState(function () { return hwdLerPref('arquivo_tipo', 'todos'); }), tipo = _t[0], setTipo = _t[1];
       var _a = React.useState(null), apagar = _a[0], setApagar = _a[1];
       var _s = React.useState(false), ocupado = _s[0], setOcupado = _s[1];
+      var _rn = React.useState(null), renomear = _rn[0], setRenomear = _rn[1];       // { row, nome, erro }
       var setQ2 = function (v) { setQ(v); hwdGravarPref('arquivo_q', v); };
       var setTipo2 = function (v) { setTipo(v); hwdGravarPref('arquivo_tipo', v); };
       if (L.rows === null) return h('div', { style: { padding: 20, color: HD.muted, fontSize: 17, fontWeight: 700 } }, 'A carregar…');
-      var lista = L.rows.map(function (r) { return Object.assign({}, r, { _txt: hwdLinhaArquivo(r) + ' ' + ((r.conteudo && [r.conteudo.cabecalho, r.conteudo.linha, r.conteudo.texto_antes, r.conteudo.texto_depois].join(' ')) || '') }); });
+      var lista = L.rows.map(function (r) { return Object.assign({}, r, { _txt: hwdTextoPesquisaArquivo(r) + ' ' + ((r.conteudo && [r.conteudo.cabecalho, r.conteudo.linha, r.conteudo.texto_antes, r.conteudo.texto_depois].join(' ')) || '') }); });
       var vis = hwdFiltra(lista, q, tipo, ['titulo', '_txt']);
+      // Renomear: só muda o titulo; o conteúdo impresso não se toca
+      var guardaNome = function () {
+        var rn = renomear; if (!rn) return;
+        var v = hwdValidaNomeArquivo(rn.nome);
+        if (!v.ok) { setRenomear(Object.assign({}, rn, { erro: v.erro })); return; }
+        setOcupado(true);
+        hwdAtualizar('hwd_arquivo', rn.row.id, { titulo: String(rn.nome).trim() }, 'renomear no Arquivo').then(function (x) {
+          setOcupado(false);
+          if (x.erro) { hwdFalha(p.notify, x, true); setRenomear(Object.assign({}, rn, { erro: 'Não foi guardado: ' + hwdTextoErro(x.op, x.erro, true) })); return; }
+          setRenomear(null); p.notify('ok', 'Nome atualizado.'); L.recarrega();
+        });
+      };
       var confirmaApagar = function () {
         var r = apagar; if (!r) return;
         setOcupado(true);
@@ -1123,17 +1191,27 @@
           h('div', { style: { fontSize: 18, fontWeight: 900, marginBottom: 6 } }, 'O Arquivo está vazio'),
           h('div', { style: { fontSize: 15, color: HD.muted } }, 'Cada aviso que imprimires a partir de um modelo fica aqui, com as datas.')) : null,
         L.rows.length > 0 && vis.length === 0 ? h('div', { style: { color: HD.muted, fontSize: 16, padding: 12 } }, 'Nada corresponde à pesquisa.') : null,
-        vis.map(function (r) {
-          return h('div', { key: r.id, style: { background: HD.surface, border: '2px solid ' + HD.border, borderRadius: 14, padding: 12, marginBottom: 10 } },
+        hwdAgrupaPorAno(vis).map(function (g) {
+          return h('div', { key: 'ano-' + g.ano, 'data-ano': g.ano },
+            h('h2', { style: { fontSize: 22, fontWeight: 900, margin: '18px 0 10px', paddingBottom: 6, borderBottom: '3px solid ' + HD.borderStrong, color: HD.text } }, g.ano),
+            g.itens.map(function (r) {
+          return h('div', { key: r.id, 'data-arq': r.id, style: { background: HD.surface, border: '2px solid ' + HD.border, borderRadius: 14, padding: 12, marginBottom: 10 } },
             h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 } },
               h('div', { style: { fontSize: 19, fontWeight: 900, flex: 1, minWidth: 0, wordBreak: 'break-word' } }, r.titulo),
               h(HdChip, null, hwdTipoRotulo(r.tipo))),
             h('div', { style: { fontSize: 15, fontWeight: 700, color: HD.text, marginBottom: 10 } }, hwdLinhaArquivo(r)),
             h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
               h(HdBtn, { label: '👁️ Ver', small: true, onClick: function () { p.onVer(r, false); } }),
+              h(HdBtn, { label: '✏️ Editar', small: true, onClick: function () { setRenomear({ row: r, nome: r.titulo || '', erro: '' }); } }),
               h(HdBtn, { label: '🖨️ Reimprimir', kind: 'primary', small: true, onClick: function () { p.onVer(r, true); } }),
               h(HdBtn, { label: '🗑️ Apagar', kind: 'danger', small: true, onClick: function () { setApagar(r); } })));
+            }));
         }),
+        renomear ? h(HdModal, { titulo: 'Mudar o nome no Arquivo', texto: 'Só muda o nome. O que foi impresso (texto e datas) não se altera.' },
+          h(HdCampo, { label: 'Nome', value: renomear.nome, onChange: function (v) { setRenomear(Object.assign({}, renomear, { nome: v, erro: '' })); }, erro: !!renomear.erro }),
+          renomear.erro ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + renomear.erro) : null,
+          h(HdBtn, { label: ocupado ? 'A guardar…' : '✓ Guardar nome', kind: 'primary', full: true, disabled: ocupado, onClick: guardaNome }),
+          h(HdBtn, { label: 'Cancelar', full: true, disabled: ocupado, onClick: function () { setRenomear(null); } })) : null,
         apagar ? h(HdModal, { titulo: 'Apagar do Arquivo?', texto: '«' + apagar.titulo + '» (' + hwdLinhaArquivo(apagar) + ') é o registo do que foi afixado. Depois de apagado não se recupera.' },
           h(HdBtn, { label: ocupado ? 'A apagar…' : '🗑️ Apagar', kind: 'danger', full: true, disabled: ocupado, onClick: confirmaApagar }),
           h(HdBtn, { label: 'Cancelar', full: true, disabled: ocupado, onClick: function () { setApagar(null); } })) : null);
