@@ -238,4 +238,12 @@ var APPS_DATA = [{
   desc: 'Notas da família',
   badge: null,
   color: '#EC4899'
+}, {
+  id: 'recup',
+  emoji: '🟧',
+  name: 'Recuperação',
+  desc: 'Acompanhamento da operação',
+  badge: null,
+  color: '#F97316',
+  adminOnly: true
 }];

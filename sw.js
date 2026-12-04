@@ -1,5 +1,5 @@
 // ── Carvalho Suite Service Worker ──────────────────────────────────
-const CACHE = 'carvalho-v58301c9c';
+const CACHE = 'carvalho-ve8dcdbac';
 const ASSETS = [
   './',
   './index.html',
