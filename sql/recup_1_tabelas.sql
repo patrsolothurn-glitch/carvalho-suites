@@ -1,5 +1,6 @@
 -- ===================== SQL — app Recuperação (AINDA NÃO CORRIDO) =====================
--- Para correr pelo utilizador no SQL Editor do Supabase, por ordem: 1, 2, 3. O Claude nunca corre SQL.
+-- 3 ficheiros, por esta ordem: recup_1_tabelas.sql, recup_2_bucket.sql, recup_3_verificacao.sql (correm pelo workflow
+-- manual run-sql.yml, autorizado pelo utilizador para este trabalho).
 -- É SÓ CREATE: 9 tabelas NOVAS (recup_*), 1 função nova (recup_touch), 9 triggers, índices, 36 policies de tabela,
 -- 1 bucket NOVO (recup) e 4 policies novas em storage.objects. Não altera nem apaga nada que exista.
 -- Verificado no repo antes: não existe nenhuma tabela, função ou bucket recup* em sql/ nem no código.
@@ -169,35 +170,3 @@ end $$;
 
 commit;
 
--- ───────────────────── SQL para correr — 2 de 3: bucket privado 'recup' ─────────────────────
--- Caminho: <auth.uid()>/<data>/<tipo>-<angulo>-<n>.jpg (a 1.ª pasta é o dono). Só JPEG, máx. 3 MB. Nunca público.
-begin;
-
-insert into storage.buckets (id, name, public, file_size_limit, allowed_mime_types)
-values ('recup', 'recup', false, 3145728, array['image/jpeg'])
-on conflict (id) do nothing;
-
-create policy "recup: ler" on storage.objects for select to authenticated
-  using (bucket_id = 'recup' and (storage.foldername(name))[1] = (select auth.uid())::text);
-create policy "recup: enviar" on storage.objects for insert to authenticated
-  with check (bucket_id = 'recup' and (storage.foldername(name))[1] = (select auth.uid())::text);
-create policy "recup: atualizar" on storage.objects for update to authenticated
-  using (bucket_id = 'recup' and (storage.foldername(name))[1] = (select auth.uid())::text)
-  with check (bucket_id = 'recup' and (storage.foldername(name))[1] = (select auth.uid())::text);
-create policy "recup: apagar" on storage.objects for delete to authenticated
-  using (bucket_id = 'recup' and (storage.foldername(name))[1] = (select auth.uid())::text);
-
-commit;
-
--- ───────────────────── SQL para correr — 3 de 3: verificação (só SELECT) ─────────────────────
--- Esperado: 9 linhas com rls_ligada = true, 4 policies e 1 trigger cada; bucket 'recup' privado; 4 policies "recup: *".
-select c.relname as tabela, c.relrowsecurity as rls_ligada,
-       (select count(*) from pg_policies pp where pp.schemaname = 'public' and pp.tablename = c.relname) as policies,
-       (select count(*) from pg_trigger tg where tg.tgrelid = c.oid and not tg.tgisinternal) as triggers
-from pg_class c join pg_namespace n on n.oid = c.relnamespace
-where n.nspname = 'public' and c.relname like 'recup\_%' and c.relkind = 'r'
-order by 1;
-
-select b.id, b.public, b.file_size_limit, b.allowed_mime_types,
-       (select count(*) from pg_policies pp where pp.schemaname = 'storage' and pp.tablename = 'objects' and pp.policyname like 'recup: %') as policies_storage
-from storage.buckets b where b.id = 'recup';

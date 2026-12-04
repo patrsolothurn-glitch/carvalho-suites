@@ -284,26 +284,37 @@ window.recupGravarAtivo = function (uid, ativo) {
   }).then(function () { return ativo; });
 };
 
-// Redimensiona para no máx. maxLado px (JPEG) — o resultado é um Blob para o
-// Storage. Nunca base64 na base de dados.
-function rcComprimir(file, maxLado) {
+// Converte SEMPRE para JPEG (HEIC/PNG/WebP incluídos: o navegador descodifica e o canvas volta a codificar),
+// com no máx. maxLado px no lado maior e abaixo de maxBytes (o bucket só aceita image/jpeg até 3 MB).
+// Se ficar grande, baixa a qualidade e depois o tamanho. Nunca base64 na base de dados.
+function rcComprimir(file, maxLado, maxBytes) {
   return new Promise(function (resolve, reject) {
     var url = URL.createObjectURL(file);
     var img = new Image();
     img.onload = function () {
       URL.revokeObjectURL(url);
-      var w = img.width, h = img.height;
-      if (w > h) { if (w > maxLado) { h = Math.round(h * maxLado / w); w = maxLado; } }
-      else if (h > maxLado) { w = Math.round(w * maxLado / h); h = maxLado; }
-      var canvas = document.createElement('canvas');
-      canvas.width = w; canvas.height = h;
-      canvas.getContext('2d').drawImage(img, 0, 0, w, h);
-      canvas.toBlob(function (blob) {
-        if (!blob) { reject(new Error('Falha ao redimensionar a foto.')); return; }
-        resolve(blob);
-      }, 'image/jpeg', 0.82);
+      var w0 = img.naturalWidth || img.width, h0 = img.naturalHeight || img.height;
+      if (!w0 || !h0) { reject(new Error('Não consegui ler a foto.')); return; }
+      var tentativas = [[maxLado, 0.82], [maxLado, 0.7], [Math.round(maxLado * 0.8), 0.6], [Math.round(maxLado * 0.6), 0.5]];
+      function passo(i) {
+        var lado = tentativas[i][0], q = tentativas[i][1];
+        var esc = Math.min(1, lado / Math.max(w0, h0));
+        var w = Math.max(1, Math.round(w0 * esc)), h = Math.max(1, Math.round(h0 * esc));
+        var canvas = document.createElement('canvas');
+        canvas.width = w; canvas.height = h;
+        var g = canvas.getContext('2d');
+        g.fillStyle = '#ffffff'; g.fillRect(0, 0, w, h); // PNG com transparência não fica preto
+        g.drawImage(img, 0, 0, w, h);
+        canvas.toBlob(function (blob) {
+          if (!blob || blob.type !== 'image/jpeg') { reject(new Error('Falha ao converter a foto para JPEG.')); return; }
+          if (blob.size <= maxBytes) { resolve(blob); return; }
+          if (i + 1 < tentativas.length) { passo(i + 1); return; }
+          reject(new Error('A foto continua grande demais depois de reduzida.'));
+        }, 'image/jpeg', q);
+      }
+      passo(0);
     };
-    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Não consegui ler a foto.')); };
+    img.onerror = function () { URL.revokeObjectURL(url); reject(new Error('Não consegui ler a foto (formato não suportado neste aparelho).')); };
     img.src = url;
   });
 }
@@ -830,7 +841,7 @@ function RcFotoNova(p) {
     setBusy(true);
     var path = c.userId + '/' + data + '/' + tipo + '-' + angulo + '-' + Date.now() + '.jpg';
     var subiu = false;
-    rcComprimir(file, 1200).then(function (blob) {
+    rcComprimir(file, 1200, 2900000).then(function (blob) {
       return c.db.storage.from(RC_BUCKET).upload(path, blob, { contentType: 'image/jpeg', upsert: false });
     }).then(function (res) {
       if (res && res.error) throw res.error;

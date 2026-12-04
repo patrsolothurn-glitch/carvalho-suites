@@ -1,0 +1,52 @@
+# Corre UM ficheiro de sql/ na base de dados do Supabase. Só manual (workflow_dispatch).
+# Usa o secret SUPABASE_DB_URL (Session pooler), que nunca é impresso.
+# psql corre com ON_ERROR_STOP: o primeiro erro pára tudo. O output fica no log.
+name: Correr SQL (manual)
+
+on:
+  workflow_dispatch:
+    inputs:
+      ficheiro:
+        description: 'Caminho de um ficheiro em sql/ (ex.: sql/recup_1_tabelas.sql)'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: run-sql
+  cancel-in-progress: false
+
+jobs:
+  sql:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5.1.0
+
+      - name: Validar o caminho
+        env:
+          FICHEIRO: ${{ inputs.ficheiro }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$FICHEIRO" | grep -Eq '^sql/[A-Za-z0-9_.-]+\.sql$'; then
+            echo "::error::Caminho inválido: tem de ser sql/<nome>.sql"
+            exit 1
+          fi
+          test -f "$FICHEIRO" || { echo "::error::Não existe: $FICHEIRO"; exit 1; }
+
+      - name: Correr o SQL
+        env:
+          SUPABASE_DB_URL: ${{ secrets.SUPABASE_DB_URL }}
+          FICHEIRO: ${{ inputs.ficheiro }}
+        run: |
+          set -euo pipefail
+          if [ -z "${SUPABASE_DB_URL:-}" ]; then
+            echo "::error::O secret SUPABASE_DB_URL não está definido neste repositório"
+            exit 1
+          fi
+          echo "A correr $FICHEIRO"
+          psql "$SUPABASE_DB_URL" -X -v ON_ERROR_STOP=1 -P pager=off -f "$FICHEIRO"
+          echo "✓ Concluído: $FICHEIRO"
