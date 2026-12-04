@@ -4,7 +4,7 @@
   NÃO EDITAR ESTE FICHEIRO DIRETAMENTE — as alterações seriam perdidas
   no próximo build. Edita os ficheiros em src/, depois corre:
     node build.js
-  Gerado em: 2026-12-04T10:14:59.764Z
+  Gerado em: 2026-12-04T10:22:20.306Z
 -->
 <html lang="pt">
 <head>
@@ -52,7 +52,7 @@
       text-align:center;padding:24px;font-family:system-ui,sans-serif;
     }
   </style>
-  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-514";</script>
+  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-515";</script>
 </head>
 <body>
   <div id="__cs_rotate_guard">
@@ -58995,6 +58995,51 @@ function TabelasApp(props) {
       return { titulo: String(ficha.titulo).trim(), tipo: ficha.tipo, nota: nota || null, storage_path: caminho, nome_original: nomeOriginal || null, mime: mime || null, tamanho: tamanho };
     }
 
+    // ── Modelos: quais ficam abertos (os outros ficam minimizados numa linha) ──
+    function hwdTsMs(ts) {
+      var t = new Date(ts).getTime();
+      return isNaN(t) ? 0 : t;
+    }
+    // O modelo mais recente: último criado ou editado (atualizado_em; se faltar, criado_em). Empate: o primeiro da lista.
+    function hwdModeloMaisRecenteId(rows) {
+      var melhor = null, tmelhor = -1;
+      (rows || []).forEach(function (r) {
+        var t = hwdTsMs(r && (r.atualizado_em || r.criado_em));
+        if (r && t > tmelhor) { melhor = r.id; tmelhor = t; }
+      });
+      return melhor;
+    }
+    function hwdAbertosIniciais(rows) {
+      var id = hwdModeloMaisRecenteId(rows), o = {};
+      if (id != null) o[id] = true;
+      return o;
+    }
+    // tocar numa linha: abre se estava minimizada, minimiza se estava aberta (podem estar vários abertos)
+    function hwdToggleAberto(abertos, id) {
+      var o = Object.assign({}, abertos || {});
+      if (o[id]) delete o[id]; else o[id] = true;
+      return o;
+    }
+    // Pesquisar/filtrar só mostra ou esconde; a única exceção: se nenhum dos visíveis está aberto, abre o primeiro resultado.
+    function hwdAbrirPrimeiroSeNenhum(abertos, visiveis) {
+      var a = abertos || {};
+      if (!visiveis || !visiveis.length) return a;
+      for (var i = 0; i < visiveis.length; i++) if (a[visiveis[i].id]) return a;
+      var o = Object.assign({}, a); o[visiveis[0].id] = true;
+      return o;
+    }
+    // depois de criar ou editar, esse modelo passa a ser o aberto
+    function hwdAposGuardar(id) {
+      var o = {};
+      if (id != null) o[id] = true;
+      return o;
+    }
+    function hwdAposApagar(abertos, id) {
+      var o = Object.assign({}, abertos || {});
+      delete o[id];
+      return o;
+    }
+
     // ── Scanner (Digitalizar → PDF): lista de páginas, filtros de imagem e gerador de PDF em JS puro ──
     var HWD_SCAN_MAX = 20;                 // páginas por documento
     var HWD_SCAN_LADO = 1800;              // lado maior de cada página em memória (a foto original larga-se logo)
@@ -59686,8 +59731,19 @@ function TabelasApp(props) {
       var _s = React.useState(false), ocupado = _s[0], setOcupado = _s[1];
       var setQ2 = function (v) { setQ(v); hwdGravarPref('modelos_q', v); };
       var setTipo2 = function (v) { setTipo(v); hwdGravarPref('modelos_tipo', v); };
+      var abertos = p.abertos, setAbertos = p.setAbertos;
+      var vis = hwdFiltra(L.rows || [], q, tipo, ['titulo', 'cabecalho', 'texto_antes', 'linha_datas', 'texto_depois']);
+      // 1) ao abrir a lista só o modelo mais recente fica aberto (o estado vive na HwdApp: sobrevive a Usar/Editar e à troca de separador)
+      React.useEffect(function () {
+        if (L.rows !== null && abertos === null) setAbertos(hwdAbertosIniciais(L.rows));
+      }, [L.rows]);
+      // 2) pesquisar/filtrar não muda o estado; só se nenhum dos visíveis estiver aberto abre o primeiro resultado.
+      //    (Não depende de `abertos`: tocar para minimizar o último aberto não o reabre.)
+      React.useEffect(function () {
+        if (L.rows === null || abertos === null) return;
+        setAbertos(function (a) { return hwdAbrirPrimeiroSeNenhum(a, vis); });
+      }, [L.rows, q, tipo, abertos === null]);
       if (L.rows === null) return h('div', { style: { padding: 20, color: HD.muted, fontSize: 17, fontWeight: 700 } }, 'A carregar…');
-      var vis = hwdFiltra(L.rows, q, tipo, ['titulo', 'cabecalho', 'texto_antes', 'linha_datas', 'texto_depois']);
       var confirmaApagar = function () {
         var m = apagar; if (!m) return;
         setOcupado(true);
@@ -59695,6 +59751,7 @@ function TabelasApp(props) {
           setOcupado(false); setApagar(null);
           if (r.erro) { hwdFalha(p.notify, r, true); return; }
           p.notify('ok', 'Modelo apagado. O Arquivo mantém-se.');
+          setAbertos(function (a) { return hwdAposApagar(a, m.id); });
           L.recarrega();
         });
       };
@@ -59714,15 +59771,19 @@ function TabelasApp(props) {
           h(HdBtn, { label: 'Começar com exemplo Ferien', kind: 'warn', full: true, onClick: function () { p.onEditar(null, hwdExemploFerien(), L.recarrega); } })) : null,
         L.rows.length > 0 && vis.length === 0 ? h('div', { style: { color: HD.muted, fontSize: 16, padding: 12 } }, 'Nenhum modelo corresponde à pesquisa.') : null,
         vis.map(function (m) {
-          return h('div', { key: m.id, style: { background: HD.surface, border: '2px solid ' + HD.border, borderRadius: 14, padding: 12, marginBottom: 10 } },
-            h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 } },
-              h('div', { style: { fontSize: 19, fontWeight: 900, flex: 1, minWidth: 0, wordBreak: 'break-word' } }, m.titulo),
-              h(HdChip, null, hwdTipoRotulo(m.tipo))),
-            h('div', { style: { fontSize: 14, color: HD.muted, marginBottom: 10, wordBreak: 'break-word' } }, [m.cabecalho, m.linha_datas].filter(Boolean).join(' · ') || 'Sem texto'),
-            h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-              h(HdBtn, { label: '🖨️ Usar', kind: 'primary', small: true, onClick: function () { p.onUsar(m); } }),
-              h(HdBtn, { label: '✏️ Editar', small: true, onClick: function () { p.onEditar(m, null, L.recarrega); } }),
-              h(HdBtn, { label: '🗑️ Apagar', kind: 'danger', small: true, onClick: function () { setApagar(m); } })));
+          var aberto = !!(abertos && abertos[m.id]);
+          return h('div', { key: m.id, 'data-modelo': m.id, 'data-aberto': aberto ? '1' : '0', style: { background: HD.surface, border: '2px solid ' + (aberto ? HD.borderStrong : HD.border), borderRadius: 14, marginBottom: 10, overflow: 'hidden' } },
+            h('button', { type: 'button', onClick: function () { setAbertos(function (a) { return hwdToggleAberto(a, m.id); }); }, 'aria-expanded': aberto, 'aria-label': (aberto ? 'Minimizar ' : 'Abrir ') + m.titulo,
+              style: { width: '100%', minHeight: 56, display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', background: 'transparent', color: HD.text, border: 'none', cursor: 'pointer', textAlign: 'left', fontFamily: 'inherit' } },
+              h('span', { style: Object.assign({ flex: 1, minWidth: 0, fontSize: aberto ? 19 : 17, fontWeight: 900 }, aberto ? { wordBreak: 'break-word' } : { whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }) }, m.titulo),
+              h(HdChip, null, hwdTipoRotulo(m.tipo)),
+              h('span', { 'aria-hidden': 'true', style: { fontSize: 22, fontWeight: 900, width: 24, textAlign: 'center', flexShrink: 0 } }, aberto ? '▾' : '▸')),
+            aberto ? h('div', { style: { padding: '0 12px 12px' } },
+              h('div', { style: { fontSize: 14, color: HD.muted, marginBottom: 10, wordBreak: 'break-word' } }, [m.cabecalho, m.linha_datas].filter(Boolean).join(' · ') || 'Sem texto'),
+              h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
+                h(HdBtn, { label: '🖨️ Usar', kind: 'primary', small: true, onClick: function () { p.onUsar(m); } }),
+                h(HdBtn, { label: '✏️ Editar', small: true, onClick: function () { p.onEditar(m, null, L.recarrega); } }),
+                h(HdBtn, { label: '🗑️ Apagar', kind: 'danger', small: true, onClick: function () { setApagar(m); } }))) : null);
         }),
         apagar ? h(HdModal, { titulo: 'Apagar este modelo?', texto: '«' + apagar.titulo + '» deixa de existir. Os avisos já impressos continuam no Arquivo.' },
           h(HdBtn, { label: ocupado ? 'A apagar…' : '🗑️ Apagar', kind: 'danger', full: true, disabled: ocupado, onClick: confirmaApagar }),
@@ -60214,6 +60275,7 @@ function TabelasApp(props) {
       var _v = React.useState({ nome: 'lista' }), view = _v[0], setView = _v[1];
       var _n = React.useState(null), aviso = _n[0], setAviso = _n[1];
       var _g = React.useState(false), guardando = _g[0], setGuardando = _g[1];
+      var _ab = React.useState(null), modelosAbertos = _ab[0], setModelosAbertos = _ab[1];   // null = ainda não inicializado; {id: true} = abertos
       var timer = React.useRef(null);
       var notify = React.useCallback(function (tipo, texto) {
         setAviso({ tipo: tipo, texto: texto });
@@ -60241,6 +60303,7 @@ function TabelasApp(props) {
           setGuardando(false);
           if (r.erro) { hwdFalha(notify, r, true); return; }
           notify('ok', edit ? 'Modelo atualizado.' : 'Modelo criado.');
+          setModelosAbertos(hwdAposGuardar(r.row && r.row.id));       // o modelo criado/editado passa a ser o aberto
           if (recarrega) recarrega();
           voltarLista();
         });
@@ -60293,7 +60356,7 @@ function TabelasApp(props) {
             var on = tab === t.id;
             return h('button', { key: t.id, type: 'button', role: 'tab', 'aria-selected': on, onClick: function () { setTab(t.id); }, style: { minHeight: 52, padding: '8px 6px', borderRadius: 12, fontSize: 15, fontWeight: 900, cursor: 'pointer', background: on ? '#fff' : HD.surface2, color: on ? '#000' : HD.text, border: '2px solid ' + (on ? '#fff' : HD.borderStrong) } }, t.l);
           })),
-          tab === 'modelos' ? h(HdModelos, { notify: notify, onUsar: function (m) { setView({ nome: 'usar', modelo: m }); }, onEditar: function (m, ex, recarrega) { setView({ nome: 'editor', modelo: m, exemplo: ex, recarrega: recarrega }); } }) : null,
+          tab === 'modelos' ? h(HdModelos, { notify: notify, abertos: modelosAbertos, setAbertos: setModelosAbertos, onUsar: function (m) { setView({ nome: 'usar', modelo: m }); }, onEditar: function (m, ex, recarrega) { setView({ nome: 'editor', modelo: m, exemplo: ex, recarrega: recarrega }); } }) : null,
           tab === 'arquivo' ? h(HdArquivo, { notify: notify, onSoltar: function (fs, d, rec) { soltar(fs, d, rec); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); }, onVer: function (r, auto) { setView({ nome: 'ver', row: r, auto: auto }); } }) : null,
           tab === 'ficheiros' ? h(HdFicheiros, { notify: notify, onSoltar: function (fs, d, rec) { soltar(fs, d, rec); }, onDigitalizar: function (recarrega) { setView({ nome: 'scanner', recarrega: recarrega }); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); } }) : null);
       }
