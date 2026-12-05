@@ -98,7 +98,16 @@ function rcNum(s) {
   var n = parseFloat(String(s).replace(',', '.'));
   return isNaN(n) ? null : n;
 }
-function rcTel(n) { return 'tel:' + String(n || '').replace(/[^0-9+]/g, ''); }
+// Telefone: aceita espaços, pontos, parênteses, hífenes e 0041…; devolve só + e dígitos.
+function rcTelLimpo(n) {
+  var t = String(n || '').replace(/[^0-9+]/g, '');
+  if (t.indexOf('00') === 0) t = '+' + t.slice(2);
+  return t;
+}
+function rcTelValido(n) { return rcTelLimpo(n).replace(/\D/g, '').length >= 9; }
+function rcTel(n) {
+  return 'tel:' + rcTelLimpo(n);
+}
 
 // ── Lógica pura (testável) ───────────────────────────────────────
 // d = dias desde a operação (negativo = antes). Semana = ceil(d/7) para d ≥ 1.
@@ -198,7 +207,8 @@ function rcLerTudo(db, hoje) {
     rcQ(db.from('recup_diario').select('*').order('data', { ascending: false }).limit(400)),
     rcQ(db.from('recup_fotos').select('*').order('data', { ascending: false }).order('created_at', { ascending: false })),
     rcQ(db.from('recup_consultas').select('*').order('data').order('hora')),
-    rcQ(db.from('recup_alertas').select('*').order('ordem').order('created_at'))
+    rcQ(db.from('recup_alertas').select('*').order('ordem').order('created_at')),
+    rcQ(db.from('recup_contactos').select('*').order('ordem').order('created_at'))
   ]).then(function (r) {
     return {
       config: (r[0].data || [])[0] || null,
@@ -209,7 +219,8 @@ function rcLerTudo(db, hoje) {
       diario: r[5].data || [],
       fotos: r[6].data || [],
       consultas: r[7].data || [],
-      alertas: r[8].data || []
+      alertas: r[8].data || [],
+      contactos: r[9].data || []
     };
   });
 }
@@ -1120,6 +1131,78 @@ function RcPerguntas(p) {
 }
 
 // ══════════════════════════════════════════════════════════════════
+// CONTACTOS DE EMERGÊNCIA (dados só na base de dados)
+// ══════════════════════════════════════════════════════════════════
+function RcContactoForm(p) {
+  var c = p.ctx, k = p.contacto;
+  var s1 = React.useState(k ? k.relacao : ''); var relacao = s1[0], setRelacao = s1[1];
+  var s2 = React.useState(k ? (k.nome || '') : ''); var nome = s2[0], setNome = s2[1];
+  var s3 = React.useState(k ? k.telefone : ''); var tel = s3[0], setTel = s3[1];
+  var s4 = React.useState(false); var busy = s4[0], setBusy = s4[1];
+  var s5 = React.useState(false); var conf = s5[0], setConf = s5[1];
+  var telOk = rcTelValido(tel);
+  var valido = !!relacao.trim() && telOk;
+  function guardar() {
+    if (!valido) return;
+    setBusy(true);
+    var campos = { relacao: relacao.trim(), nome: nome.trim() || null, telefone: tel.trim() };
+    var q;
+    if (k) q = c.db.from('recup_contactos').update(campos).eq('id', k.id);
+    else {
+      var maxOrd = c.dados.contactos.reduce(function (m, x) { return Math.max(m, x.ordem || 0); }, 0);
+      campos.owner_id = c.userId; campos.ordem = maxOrd + 1;
+      q = c.db.from('recup_contactos').insert(campos);
+    }
+    c.gravar(q, 'guardar o contacto').then(function (ok) { setBusy(false); if (ok) p.onClose(); });
+  }
+  function apagar() {
+    setBusy(true);
+    c.gravar(c.db.from('recup_contactos').delete().eq('id', k.id), 'apagar o contacto').then(function (ok) { setBusy(false); if (ok) { setConf(false); p.onClose(); } });
+  }
+  return RC_H(RcFolha, { titulo: k ? 'Editar contacto' : 'Novo contacto', onClose: p.onClose },
+    RC_H(RcTexto, { label: 'Relação (obrigatório)', value: relacao, onChange: setRelacao, placeholder: 'Ex: Esposa, Filho, Irmã' }),
+    RC_H(RcTexto, { label: 'Nome', value: nome, onChange: setNome }),
+    RC_H(RcTexto, { label: 'Telefone (obrigatório)', value: tel, onChange: setTel, type: 'tel', inputMode: 'tel', placeholder: '+41 …' }),
+    tel.trim() && !telOk && RC_H('div', { role: 'alert', style: { color: '#EF4444', fontSize: 13, fontWeight: 700, margin: '-6px 0 12px' } }, 'O telefone precisa de pelo menos 9 dígitos.'),
+    RC_H(RcBtn, { tipo: 'ouro', grande: true, larga: true, disabled: busy || !valido, onClick: guardar }, busy ? 'A guardar…' : (k ? 'Guardar alterações' : 'Adicionar')),
+    k && RC_H(RcBtn, { tipo: 'perigo', larga: true, style: { marginTop: 10 }, onClick: function () { setConf(true); } }, '🗑️ Apagar contacto'),
+    conf && RC_H(RcConfirmar, { titulo: 'Apagar este contacto?', texto: 'Esta ação não pode ser desfeita.', busy: busy, onNao: function () { setConf(false); }, onSim: apagar })
+  );
+}
+
+function RcContactos(p) {
+  var c = p.ctx;
+  var s1 = React.useState(null); var form = s1[0], setForm = s1[1];
+  var s2 = React.useState(false); var movendo = s2[0], setMovendo = s2[1];
+  var lista = c.dados.contactos.slice().sort(function (a, b) {
+    return ((a.ordem || 0) - (b.ordem || 0)) || (String(a.created_at || '') < String(b.created_at || '') ? -1 : 1);
+  });
+  function mover(i, d) {
+    var j = i + d;
+    if (j < 0 || j >= lista.length || movendo) return;
+    var nova = lista.slice(); var t = nova[i]; nova[i] = nova[j]; nova[j] = t;
+    setMovendo(true);
+    Promise.all(nova.map(function (x, n) {
+      return x.ordem === n + 1 ? null : rcQ(c.db.from('recup_contactos').update({ ordem: n + 1 }).eq('id', x.id));
+    })).then(function () { return c.recarregar(); }).then(function () { setMovendo(false); }).catch(function (e) { c.falha('mudar a ordem dos contactos')(e); setMovendo(false); });
+  }
+  var seta = { background: 'none', border: '2px solid ' + T.border, borderRadius: 10, padding: '6px 10px', cursor: 'pointer', fontSize: 14, color: T.text };
+  return RC_H('div', null,
+    RC_H(RcTitulo, { direita: RC_H(RcBtn, { tipo: 'neutro', onClick: function () { setForm('novo'); }, style: { padding: '8px 12px', fontSize: 13 } }, '+ Novo') }, 'Contactos de emergência'),
+    lista.length === 0 && RC_H(RcVazio, { emoji: '📞' }, 'Sem contactos. Toca em “+ Novo”.'),
+    lista.map(function (k, i) {
+      return RC_H('div', { key: k.id, style: { display: 'flex', alignItems: 'center', gap: 8, marginBottom: 10 } },
+        RC_H('a', { href: rcTel(k.telefone), style: { flex: 1, minWidth: 0, textAlign: 'center', padding: '18px 8px', borderRadius: 14, background: '#16A34A', color: '#fff', fontWeight: 900, fontSize: 18, textDecoration: 'none', overflowWrap: 'anywhere' } }, '📞 ' + k.relacao + (k.nome ? ' · ' + k.nome : '')),
+        lista.length > 1 && RC_H('div', { style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+          RC_H('button', { type: 'button', 'aria-label': 'Subir', disabled: i === 0 || movendo, onClick: function () { mover(i, -1); }, style: Object.assign({}, seta, { opacity: i === 0 ? 0.35 : 1 }) }, '↑'),
+          RC_H('button', { type: 'button', 'aria-label': 'Descer', disabled: i === lista.length - 1 || movendo, onClick: function () { mover(i, 1); }, style: Object.assign({}, seta, { opacity: i === lista.length - 1 ? 0.35 : 1 }) }, '↓')),
+        RC_H('button', { type: 'button', 'aria-label': 'Editar contacto', onClick: function () { setForm(k); }, style: { background: 'none', border: '2px solid ' + T.border, borderRadius: 10, padding: '12px 12px', cursor: 'pointer', fontSize: 16 } }, '✏️'));
+    }),
+    form && RC_H(RcContactoForm, { ctx: c, contacto: form === 'novo' ? null : form, onClose: function () { setForm(null); } })
+  );
+}
+
+// ══════════════════════════════════════════════════════════════════
 // SINAIS DE ALERTA
 // ══════════════════════════════════════════════════════════════════
 function RcAlertaForm(p) {
@@ -1162,6 +1245,7 @@ function RcAlertas(p) {
       botaoTel('Hospital', cfg.telefone_hospital, 'define em Definições'),
       botaoTel('Médico', cfg.telefone_medico, 'define em Definições')),
     RC_H('a', { href: 'tel:144', style: { display: 'block', textAlign: 'center', padding: '20px 10px', borderRadius: 16, background: '#DC2626', color: '#fff', fontWeight: 900, fontSize: 24, textDecoration: 'none', marginBottom: 16 } }, '🚑 Ligar 144'),
+    RC_H(RcContactos, { ctx: c }),
     RC_H(RcTitulo, { direita: RC_H(RcBtn, { tipo: 'neutro', onClick: function () { setForm('novo'); }, style: { padding: '8px 12px', fontSize: 13 } }, '+ Novo') }, 'Sinais de alerta'),
     c.dados.alertas.length === 0 && RC_H(RcVazio, { emoji: '🚨' }, 'Sem sinais na lista. Toca em “+ Novo”.'),
     c.dados.alertas.map(function (a) {
