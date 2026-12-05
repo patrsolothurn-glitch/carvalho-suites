@@ -270,7 +270,7 @@ function RcCartaoHub(p) {
   var txt = rcTextoHub(p.estado, rcHojeSuica());
   if (!txt) return null;
   var d = rcDiff(rcHojeSuica(), p.estado.data_operacao);
-  return RC_H('button', { type: 'button', onClick: p.onAbrir, style: { display: 'block', width: '100%', boxSizing: 'border-box', textAlign: 'left', background: 'linear-gradient(135deg,#F97316,#FB923C)', color: '#111', border: '3px solid #111', borderRadius: 18, padding: '16px 18px', marginBottom: 14, cursor: 'pointer', fontFamily: 'inherit' } },
+  return RC_H('button', { type: 'button', onClick: p.onAbrir, style: { display: 'block', width: '100%', boxSizing: 'border-box', textAlign: 'left', background: 'linear-gradient(135deg,#7C3F12,#A0522D)', color: '#fff', border: '3px solid #4A2508', borderRadius: 18, padding: '16px 18px', marginBottom: 14, cursor: 'pointer', fontFamily: 'inherit' } },
     RC_H('div', { style: { fontSize: 22, fontWeight: 900, lineHeight: 1.2 } }, txt),
     d > 0 && RC_H('div', { style: { fontSize: 15, fontWeight: 800, marginTop: 4 } }, rcFmt(p.estado.data_operacao)));
 }
@@ -511,7 +511,7 @@ function RcHoje(p) {
       prox
         ? RC_H('div', null,
           RC_H('div', { style: { fontSize: 20, fontWeight: 900 } }, rcDiaSem(prox.data) + ', ' + rcFmt(prox.data) + (prox.hora ? ' às ' + prox.hora : '')),
-          RC_H('div', { style: { fontSize: 14, color: T.muted, marginTop: 4 } }, [prox.tipo, prox.local].filter(Boolean).join(' · ') + ' · ' + (rcDiff(c.hoje, prox.data) === 0 ? 'hoje' : 'em ' + rcDiff(c.hoje, prox.data) + ' dias')))
+          RC_H('div', { style: { fontSize: 14, color: T.muted, marginTop: 4 } }, [prox.tipo, prox.local].filter(Boolean).join(' · ') + ' · ' + (rcDiff(c.hoje, prox.data) === 0 ? 'hoje' : (rcDiff(c.hoje, prox.data) === 1 ? 'amanhã' : 'em ' + rcDiff(c.hoje, prox.data) + ' dias'))))
         : RC_H('div', { style: { color: T.muted, fontSize: 14 } }, 'Sem consultas marcadas.')
     ),
 
@@ -1030,8 +1030,12 @@ function RcConsultaForm(p) {
 function RcConsultas(p) {
   var c = p.ctx;
   var s1 = React.useState(null); var form = s1[0], setForm = s1[1];
-  var proximas = c.dados.consultas.filter(function (k) { return !k.feita && k.data >= c.hoje; });
-  var outras = c.dados.consultas.filter(function (k) { return k.feita || k.data < c.hoje; }).reverse();
+  function porData(a, b) {
+    var ka = a.data + ' ' + (a.hora || ''), kb = b.data + ' ' + (b.hora || '');
+    return ka < kb ? -1 : (ka > kb ? 1 : 0);
+  }
+  var proximas = c.dados.consultas.filter(function (k) { return !k.feita && k.data >= c.hoje; }).sort(porData);
+  var outras = c.dados.consultas.filter(function (k) { return k.feita || k.data < c.hoje; }).sort(porData).reverse();
   function cartao(k, passada) {
     var dias = rcDiff(c.hoje, k.data);
     return RC_H(RcCartao, { key: k.id, borda: passada ? T.border : T.gold, style: { opacity: k.feita ? 0.7 : 1 } },
@@ -1039,7 +1043,7 @@ function RcConsultas(p) {
         RC_H('div', { style: { flex: 1, minWidth: 0 } },
           RC_H('div', { style: { fontWeight: 900, fontSize: 17 } }, rcDiaSem(k.data) + ', ' + rcFmt(k.data) + (k.hora ? ' às ' + k.hora : '')),
           RC_H('div', { style: { fontSize: 14, color: T.muted, marginTop: 2 } }, [k.tipo, k.local].filter(Boolean).join(' · ')),
-          RC_H('div', { style: { fontSize: 12, fontWeight: 800, marginTop: 4, color: k.feita ? '#16A34A' : (dias < 0 ? '#DC2626' : T.gold) } }, k.feita ? '✓ Feita' : (dias === 0 ? 'Hoje' : (dias > 0 ? 'Em ' + dias + ' dias' : 'Passou há ' + (-dias) + ' dias (por marcar como feita)'))),
+          RC_H('div', { style: { fontSize: 12, fontWeight: 800, marginTop: 4, color: k.feita ? '#16A34A' : (dias < 0 ? '#DC2626' : T.gold) } }, k.feita ? '✓ Feita' : (dias === 0 ? 'Hoje' : (dias > 0 ? (dias === 1 ? 'Amanhã' : 'Em ' + dias + ' dias') : 'Passou há ' + (-dias) + ' dias (por marcar como feita)'))),
           k.nota && RC_H('div', { style: { fontSize: 12, color: T.muted, marginTop: 4 } }, k.nota)),
         RC_H('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
           RC_H('button', { type: 'button', 'aria-label': 'Editar', onClick: function () { setForm(k); }, style: { background: 'none', border: '2px solid ' + T.border, borderRadius: 10, padding: '9px 11px', cursor: 'pointer', fontSize: 16 } }, '✏️'),
@@ -1230,7 +1234,7 @@ function RcInterruptorSuite(p) {
   return RC_H(Card, { style: { padding: 16, marginBottom: 14 } },
     RC_H('div', { style: { display: 'flex', alignItems: 'center', gap: 12 } },
       RC_H('div', { style: { flex: 1 } },
-        RC_H('div', { style: { fontWeight: 900, fontSize: 15 } }, '🟧 Recuperação: ' + (ativo === null || ativo === undefined ? '…' : (ativo ? 'Ligada' : 'Desligada'))),
+        RC_H('div', { style: { fontWeight: 900, fontSize: 15 } }, '🟫 Recuperação: ' + (ativo === null || ativo === undefined ? '…' : (ativo ? 'Ligada' : 'Desligada'))),
         RC_H('div', { style: { fontSize: 12, color: T.muted, marginTop: 2 } }, 'Desligada = escondida do menu e sem lembretes. Os dados não se apagam.')),
       RC_H('button', { type: 'button', role: 'switch', 'aria-checked': !!ativo, 'aria-label': 'Recuperação ligada', disabled: busy || ativo === null || ativo === undefined, onClick: alternar, style: { width: 62, height: 36, borderRadius: 20, border: 'none', background: ativo ? '#16A34A' : T.border, position: 'relative', cursor: 'pointer', flexShrink: 0, opacity: busy ? 0.6 : 1 } },
         RC_H('span', { style: { position: 'absolute', top: 4, left: ativo ? 30 : 4, width: 28, height: 28, borderRadius: 14, background: '#fff', transition: 'left .15s' } }))),
@@ -1342,7 +1346,7 @@ function RecupApp(props) {
   var wrapSt = { minHeight: '100vh', background: T.bg, color: T.text, fontFamily: "'Inter',system-ui,sans-serif", paddingBottom: 100 };
   var cab = RC_H('div', { style: { background: T.surface, borderBottom: '2px solid ' + T.goldBrd, padding: '11px 14px', display: 'flex', alignItems: 'center', gap: 10, position: 'sticky', top: 0, zIndex: 200 } },
     RC_H('button', { type: 'button', onClick: onBack, 'aria-label': 'Voltar', style: { background: 'none', border: 'none', color: T.gold, fontSize: 30, cursor: 'pointer', lineHeight: 1, padding: '0 6px 0 0' } }, '‹'),
-    RC_H('div', { style: { flex: 1, fontWeight: 900, fontSize: 18 } }, '🟧 Recuperação'),
+    RC_H('div', { style: { flex: 1, fontWeight: 900, fontSize: 18 } }, '🟫 Recuperação'),
     RC_H('button', { type: 'button', onClick: function () { ir('alertas'); }, style: { background: '#DC2626', color: '#fff', border: 'none', borderRadius: 12, padding: '10px 13px', fontWeight: 900, fontSize: 14, cursor: 'pointer', fontFamily: 'inherit' } }, '🚨 Alerta'));
 
   if (loading) return RC_H('div', { style: wrapSt }, cab, RC_H('div', { style: { textAlign: 'center', padding: 50, color: T.muted } }, 'A carregar…'));

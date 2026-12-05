@@ -240,10 +240,10 @@ var APPS_DATA = [{
   color: '#EC4899'
 }, {
   id: 'recup',
-  emoji: '🟧',
+  emoji: '🟫',
   name: 'Recuperação',
   desc: 'Acompanhamento da operação',
   badge: null,
-  color: '#F97316',
+  color: '#A0522D',
   adminOnly: true
 }];
