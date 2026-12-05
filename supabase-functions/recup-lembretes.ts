@@ -109,7 +109,7 @@ Deno.serve(async (req) => {
             try {
               const r = await fetch(`${SUPABASE_URL}/functions/v1/send-push`, {
                 method: 'POST', headers: H,
-                body: JSON.stringify({ title: '🟧 Hora da medicação', body, profileIds: [dono] }),
+                body: JSON.stringify({ title: '💊 Hora da medicação', body, profileIds: [dono] }),
               });
               ok = r.ok;
               if (!ok) console.error('[recup-lembretes] send-push HTTP', r.status, await r.text());
