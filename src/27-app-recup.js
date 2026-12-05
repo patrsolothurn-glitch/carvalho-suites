@@ -511,7 +511,7 @@ function RcHoje(p) {
       prox
         ? RC_H('div', null,
           RC_H('div', { style: { fontSize: 20, fontWeight: 900 } }, rcDiaSem(prox.data) + ', ' + rcFmt(prox.data) + (prox.hora ? ' às ' + prox.hora : '')),
-          RC_H('div', { style: { fontSize: 14, color: T.muted, marginTop: 4 } }, [prox.tipo, prox.local].filter(Boolean).join(' · ') + ' · ' + (rcDiff(c.hoje, prox.data) === 0 ? 'hoje' : 'em ' + rcDiff(c.hoje, prox.data) + ' dias')))
+          RC_H('div', { style: { fontSize: 14, color: T.muted, marginTop: 4 } }, [prox.tipo, prox.local].filter(Boolean).join(' · ') + ' · ' + (rcDiff(c.hoje, prox.data) === 0 ? 'hoje' : (rcDiff(c.hoje, prox.data) === 1 ? 'amanhã' : 'em ' + rcDiff(c.hoje, prox.data) + ' dias'))))
         : RC_H('div', { style: { color: T.muted, fontSize: 14 } }, 'Sem consultas marcadas.')
     ),
 
@@ -1030,8 +1030,12 @@ function RcConsultaForm(p) {
 function RcConsultas(p) {
   var c = p.ctx;
   var s1 = React.useState(null); var form = s1[0], setForm = s1[1];
-  var proximas = c.dados.consultas.filter(function (k) { return !k.feita && k.data >= c.hoje; });
-  var outras = c.dados.consultas.filter(function (k) { return k.feita || k.data < c.hoje; }).reverse();
+  function porData(a, b) {
+    var ka = a.data + ' ' + (a.hora || ''), kb = b.data + ' ' + (b.hora || '');
+    return ka < kb ? -1 : (ka > kb ? 1 : 0);
+  }
+  var proximas = c.dados.consultas.filter(function (k) { return !k.feita && k.data >= c.hoje; }).sort(porData);
+  var outras = c.dados.consultas.filter(function (k) { return k.feita || k.data < c.hoje; }).sort(porData).reverse();
   function cartao(k, passada) {
     var dias = rcDiff(c.hoje, k.data);
     return RC_H(RcCartao, { key: k.id, borda: passada ? T.border : T.gold, style: { opacity: k.feita ? 0.7 : 1 } },
@@ -1039,7 +1043,7 @@ function RcConsultas(p) {
         RC_H('div', { style: { flex: 1, minWidth: 0 } },
           RC_H('div', { style: { fontWeight: 900, fontSize: 17 } }, rcDiaSem(k.data) + ', ' + rcFmt(k.data) + (k.hora ? ' às ' + k.hora : '')),
           RC_H('div', { style: { fontSize: 14, color: T.muted, marginTop: 2 } }, [k.tipo, k.local].filter(Boolean).join(' · ')),
-          RC_H('div', { style: { fontSize: 12, fontWeight: 800, marginTop: 4, color: k.feita ? '#16A34A' : (dias < 0 ? '#DC2626' : T.gold) } }, k.feita ? '✓ Feita' : (dias === 0 ? 'Hoje' : (dias > 0 ? 'Em ' + dias + ' dias' : 'Passou há ' + (-dias) + ' dias (por marcar como feita)'))),
+          RC_H('div', { style: { fontSize: 12, fontWeight: 800, marginTop: 4, color: k.feita ? '#16A34A' : (dias < 0 ? '#DC2626' : T.gold) } }, k.feita ? '✓ Feita' : (dias === 0 ? 'Hoje' : (dias > 0 ? (dias === 1 ? 'Amanhã' : 'Em ' + dias + ' dias') : 'Passou há ' + (-dias) + ' dias (por marcar como feita)'))),
           k.nota && RC_H('div', { style: { fontSize: 12, color: T.muted, marginTop: 4 } }, k.nota)),
         RC_H('div', { style: { display: 'flex', flexDirection: 'column', gap: 6 } },
           RC_H('button', { type: 'button', 'aria-label': 'Editar', onClick: function () { setForm(k); }, style: { background: 'none', border: '2px solid ' + T.border, borderRadius: 10, padding: '9px 11px', cursor: 'pointer', fontSize: 16 } }, '✏️'),
