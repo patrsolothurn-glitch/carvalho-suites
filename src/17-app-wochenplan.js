@@ -33,6 +33,7 @@ var WP_ULTIMO_TRABALHO_KEY = 'wplan_ultimo_trabalho';
 // WP_HAKEN_KEY só serve para migrar as marcas antigas (antes guardadas por dispositivo) — ver wpMigrarHaken.
 var WP_HAKEN_KEY = 'wplan_haken';
 var WP_ERLEDIGT_KEY = 'wplan_erledigt_offen'; // só a preferência de interface (secção "Erledigt" aberta/fechada), nunca dados de tarefas
+var WP_NE_KEY = 'wplan_nicht_erledigt_offen'; // só a preferência de interface (lista "Nicht erledigt" aberta/fechada); sem valor = aberta
 var WP_HAKEN_VOR = ['offen', 'laeuft', 'gebaut_nio'];
 function wpMigrarHaken(db, rows) {
   var alt;
@@ -320,6 +321,7 @@ var WP_CSS = '\
 .wp-app .wp-wbtn:disabled{cursor:not-allowed}\
 .wp-app .wp-whint{font-size:15px;color:var(--ink2);margin:2px 0 6px}\
 .wp-app .wp-erl-kopf{display:flex;align-items:center;width:100%;min-height:44px;font-size:15px;font-weight:700;padding:0 12px;background:var(--card);border:1px solid var(--line);border-radius:var(--r);color:var(--ink);cursor:pointer;text-align:left;font-family:inherit}\
+.wp-app .wp-ne-kopf{color:#BE2318;margin-bottom:6px}\
 .wp-app .wp-erl .wp-job{margin-top:6px}\
 .wp-app .wp-erl .wp-job h3{font-size:15px;flex-wrap:wrap;overflow-wrap:anywhere}\
 .wp-app .wp-erl .wp-job p{font-size:15px;overflow-wrap:anywhere}\
@@ -624,7 +626,7 @@ function WpAlarm(p) {
   // Admin vê o de todos (com as tarefas sem nome); Monteur filtrado por uma pessoa vê só o dela.
   var basis = p.rolle === 'bauleiter' ? 'alle' : (p.who !== 'alle' ? p.who : null);
   if (!basis) return null;
-  var E = React.createElement, hoje = wpTodayIso(), aberto = !!p.erledigtOffen;
+  var E = React.createElement, hoje = wpTodayIso(), aberto = !!p.erledigtOffen, neAberto = p.neOffen !== false;
   var offen = wpSpaet(p.tasks, hoje, basis);
   // Erledigt: TODAS as tarefas com status erledigt (com ou sem ✓), as mais recentes primeiro (gehakt_am; sem ele, o datum da tarefa).
   // Nunca aparecem em "Nicht erledigt" (wpSpaet exclui erledigt).
@@ -633,8 +635,8 @@ function WpAlarm(p) {
     .sort(function(x, y) { return chaveEr(x) < chaveEr(y) ? 1 : chaveEr(x) > chaveEr(y) ? -1 : 0; });
   var riscado = { textDecoration: 'line-through', color: 'var(--ink3)' };
   return E('div', { className: 'wp-alarm' },
-    offen.length > 0 && E('h3', null, '⚠ Nicht erledigt · ' + offen.length),
-    offen.map(function(a) {
+    offen.length > 0 && E('button', { type: 'button', className: 'wp-erl-kopf wp-ne-kopf', 'aria-expanded': neAberto, onClick: p.onNeToggle }, (neAberto ? '▾ ' : '▸ ') + '⚠ Nicht erledigt · ' + offen.length),
+    neAberto && offen.map(function(a) {
       var d = wpMk(a.datum);
       return E('div', { key: a.id, className: 'wp-job', onClick: function() { p.onOpen(a.id); }, style: { borderLeftColor: '#BE2318' } },
         E('h3', null,
@@ -1927,6 +1929,12 @@ function WochenplanApp(props) {
     var novo = !erledigtOffen; setErledigtOffen(novo);
     try { localStorage.setItem(WP_ERLEDIGT_KEY, novo ? '1' : '0'); } catch (e) {}
   }
+  // "Nicht erledigt": aberta por defeito (só '0' a fecha); localStorage bloqueado → aberta
+  var _ne1 = React.useState(function() { try { return localStorage.getItem(WP_NE_KEY) !== '0'; } catch (e) { return true; } }); var neOffen = _ne1[0], setNeOffen = _ne1[1];
+  function alternarNichtErledigt() {
+    var novo = !neOffen; setNeOffen(novo);
+    try { localStorage.setItem(WP_NE_KEY, novo ? '1' : '0'); } catch (e) {}
+  }
   var vorschauWrapRef = React.useRef(null);
   var vorschauInnerRef = React.useRef(null);
 
@@ -2587,7 +2595,7 @@ function WochenplanApp(props) {
         onVorschau: acionarVorschau
       }),
       React.createElement(WpKpis, { mode: mode, rolle: rolle, tasks: tasks, leute: leute, cur: cur, who: who }),
-      React.createElement(WpAlarm, { tasks: tasks, who: who, rolle: rolle, onHaken: alternarHaken, onOpen: abrirTarefa, erledigtOffen: erledigtOffen, onErledigtToggle: alternarErledigt }),
+      React.createElement(WpAlarm, { tasks: tasks, who: who, rolle: rolle, onHaken: alternarHaken, onOpen: abrirTarefa, erledigtOffen: erledigtOffen, onErledigtToggle: alternarErledigt, neOffen: neOffen, onNeToggle: alternarNichtErledigt }),
       mostrarBalanco && React.createElement(WpBalancoBanner, { quem: pessoaBalanco.name, onAbrir: function() { setMode('tag'); setCur(wpTodayIso()); abrirNota(wpTodayIso()); } }),
       React.createElement('div', null,
         mode === 'tag' && React.createElement(WpTagView, Object.assign({}, diaAtualObj, {
