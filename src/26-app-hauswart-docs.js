@@ -189,6 +189,66 @@
       return { titulo: 'Ferien', tipo: 'ferien', cabecalho: 'FERIEN', texto_antes: 'Der Hauswart ist abwesend', linha_datas: 'vom {VON} bis {BIS}', texto_depois: 'Dringende Fälle:\n' };
     }
     // Tamanhos de letra da folha A4: letras grandes; encolhe (até 50 %) se o texto não couber.
+    // ── Marcadores de floco de neve: {FLOCO} (preto) e {FLOCO:azul} (azul forte). Só preto e azul: qualquer outra cor sai a preto. ──
+    var HWD_AZUL = '#1565C0';
+    var HWD_FLOCO_RE = /\{\s*FLOCO\s*(?::\s*([^}\s]*)\s*)?\}/gi;
+    function hwdCorFloco(nome) { return String(nome || '').toLowerCase() === 'azul' ? 'azul' : 'preto'; }
+    // Divide o texto em itens por ordem: { k:'t', partes:[{s:'texto'}|{f:'azul'|'preto'}] } (texto com flocos no meio) ou
+    // { k:'solo', cores:[…] } (linha só com marcadores: sai grande e centrada). { tem:false } se não houver marcadores (nada muda).
+    function hwdParseFlocos(txt) {
+      var t = String(txt == null ? '' : txt);
+      HWD_FLOCO_RE.lastIndex = 0;
+      if (!HWD_FLOCO_RE.test(t)) return { tem: false, itens: [] };
+      var itens = [], atual = null;
+      t.split('\n').forEach(function (linha) {
+        var partes = [], cores = [], ult = 0, m, re = new RegExp(HWD_FLOCO_RE.source, 'gi');
+        while ((m = re.exec(linha)) !== null) {
+          if (m.index > ult) partes.push({ s: linha.slice(ult, m.index) });
+          partes.push({ f: hwdCorFloco(m[1]) }); cores.push(hwdCorFloco(m[1]));
+          ult = m.index + m[0].length;
+        }
+        if (ult < linha.length) partes.push({ s: linha.slice(ult) });
+        var soTexto = partes.filter(function (x) { return x.s !== undefined; }).map(function (x) { return x.s; }).join('');
+        if (cores.length && !soTexto.trim()) { itens.push({ k: 'solo', cores: cores }); atual = null; return; }
+        if (!atual) { atual = { k: 't', partes: [] }; itens.push(atual); }
+        else atual.partes.push({ s: '\n' });
+        partes.forEach(function (x) { atual.partes.push(x); });
+      });
+      return { tem: true, itens: itens };
+    }
+    // Texto para medir o layout: cada floco no meio de uma frase conta como 2 letras largas; as linhas só de flocos saem (têm altura própria).
+    function hwdTextoMedido(txt) {
+      var P = hwdParseFlocos(txt);
+      if (!P.tem) return String(txt == null ? '' : txt);
+      return P.itens.filter(function (i) { return i.k === 't'; }).map(function (i) {
+        return i.partes.map(function (x) { return x.f ? 'MM' : x.s; }).join('');
+      }).join('\n');
+    }
+    function hwdSolosFlocos(txt) { return hwdParseFlocos(txt).itens.filter(function (i) { return i.k === 'solo'; }); }
+    // Tamanho (px) de cada floco numa linha só de flocos: cerca de 2× a letra do cabeçalho (`ref`), mas nunca mais do que cabe em fila na largura.
+    var HWD_FLOCO_GAP = 0.18, HWD_FLOCO_MIN = 44;
+    function hwdTamFlocoSolo(n, ref, largura) {
+      n = Math.max(1, n | 0);
+      var cabeFila = Math.floor(largura / (n + HWD_FLOCO_GAP * (n - 1)));
+      var t = Math.min(Math.round(2 * ref), cabeFila);
+      return Math.max(t, Math.min(HWD_FLOCO_MIN, cabeFila));
+    }
+    // Desenho (viewBox -50..50): 6 braços com 2 pares de ramos cada, traço grosso para sair nítido a preto e branco.
+    function hwdCaminhoFloco() {
+      var d = [], k, a, c, sn, f = function (n) { return n.toFixed(2); };
+      for (k = 0; k < 6; k++) {
+        a = k * Math.PI / 3; c = Math.cos(a); sn = Math.sin(a);
+        d.push('M0 0L' + f(c * 44) + ' ' + f(sn * 44));                         // braço
+        [[26, 11], [37, 7]].forEach(function (r) {                              // ramos: a 26 e a 37 do centro, abertos para os dois lados
+          [1, -1].forEach(function (lado) {
+            var bx = c * r[0], by = sn * r[0], ex = c * (r[0] + r[1] * 0.8) - sn * lado * r[1], ey = sn * (r[0] + r[1] * 0.8) + c * lado * r[1];
+            d.push('M' + f(bx) + ' ' + f(by) + 'L' + f(ex) + ' ' + f(ey));
+          });
+        });
+      }
+      return d.join('');
+    }
+    var HWD_FLOCO_D = hwdCaminhoFloco();
     function hwdPickFs(txt, escalas, minimo) {
       var n = String(txt || '').length;
       for (var i = 0; i < escalas.length; i++) if (n <= escalas[i][0]) return escalas[i][1];
@@ -223,15 +283,16 @@
     }
     function hwdLayoutFolha(c, folha, medir) {
       c = c || {}; folha = folha || HWD_FOLHA; medir = medir || hwdMedirHeuristica;
+      var med = { cab: hwdTextoMedido(c.cabecalho), antes: hwdTextoMedido(c.texto_antes), linha: hwdTextoMedido(c.linha), depois: hwdTextoMedido(c.texto_depois) };   // sem marcadores = o próprio texto
       var blocos = [
-        { k: 'cab', txt: c.cabecalho, larg: 0.7, peso: 900, esp: 0.04, base: hwdPickFs(c.cabecalho, [[8, 150], [14, 100], [24, 70]], 52) },
-        { k: 'antes', txt: c.texto_antes, larg: 0.56, peso: 700, esp: 0, base: hwdPickFs(c.texto_antes, [[40, 56], [100, 44]], 34) },
-        { k: 'linha', txt: c.linha, larg: 0.62, peso: 900, esp: 0, base: hwdPickFs(c.linha, [[40, 64], [90, 48]], 38) },
-        { k: 'depois', txt: c.texto_depois, larg: 0.56, peso: 600, esp: 0, base: hwdPickFs(c.texto_depois, [[60, 46], [200, 36]], 28) }
+        { k: 'cab', txt: c.cabecalho, med: med.cab, solos: hwdSolosFlocos(c.cabecalho), larg: 0.7, peso: 900, esp: 0.04, base: hwdPickFs(med.cab, [[8, 150], [14, 100], [24, 70]], 52) },
+        { k: 'antes', txt: c.texto_antes, med: med.antes, solos: hwdSolosFlocos(c.texto_antes), larg: 0.56, peso: 700, esp: 0, base: hwdPickFs(med.antes, [[40, 56], [100, 44]], 34) },
+        { k: 'linha', txt: c.linha, med: med.linha, solos: hwdSolosFlocos(c.linha), larg: 0.62, peso: 900, esp: 0, base: hwdPickFs(med.linha, [[40, 64], [90, 48]], 38) },
+        { k: 'depois', txt: c.texto_depois, med: med.depois, solos: hwdSolosFlocos(c.texto_depois), larg: 0.56, peso: 600, esp: 0, base: hwdPickFs(med.depois, [[60, 46], [200, 36]], 28) }
       ].filter(function (b) { return String(b.txt || '').trim(); });
       var largura = folha.w - 2 * folha.padX, quebra = {};
       blocos.forEach(function (b) {
-        var palavra = hwdMaiorPalavra(b.txt), w100 = palavra ? medir(palavra, b.peso, b.esp) : 0;
+        var palavra = hwdMaiorPalavra(b.med), w100 = palavra ? medir(palavra, b.peso, b.esp) : 0;
         var cabe = w100 > 0 ? Math.floor(largura * 0.98 * 100 / w100) : b.base;
         b.minimo = Math.min(b.base, HWD_FS_MIN);
         if (cabe >= b.base) return;
@@ -240,14 +301,20 @@
       });
       var gap = 40, disp = folha.h - 2 * folha.padY, fs = {}, cabe = false, f;
       var tam = function (b, fator) { return Math.max(b.minimo, Math.round(b.base * fator)); };
+      var cabB = blocos.filter(function (b) { return b.k === 'cab'; })[0];
+      // letra de referência dos flocos grandes (a do cabeçalho; sem cabeçalho, uma letra média)
+      var refSimDe = function (fator) { return cabB ? tam(cabB, fator) : Math.max(HWD_FS_MIN, Math.round(70 * fator)); };
       for (f = 1; f >= 0.499; f -= 0.05) {
-        var tot = gap * Math.max(0, blocos.length - 1);
-        blocos.forEach(function (b) { var s = tam(b, f); tot += hwdLinhasTexto(b.txt, s, b.larg, folha) * s * 1.25; });
+        var tot = gap * Math.max(0, blocos.length - 1), rs = refSimDe(f);
+        blocos.forEach(function (b) {
+          var s = tam(b, f); tot += hwdLinhasTexto(b.med, s, b.larg, folha) * s * 1.25;
+          b.solos.forEach(function (so) { tot += hwdTamFlocoSolo(so.cores.length, rs, largura); });     // altura dos flocos grandes
+        });
         if (tot <= disp) { cabe = true; break; }
       }
       if (!cabe) f = 0.5;
       blocos.forEach(function (b) { fs[b.k] = tam(b, f); });
-      return { fs: fs, cabe: cabe, gap: gap, quebra: quebra };
+      return { fs: fs, cabe: cabe, gap: gap, quebra: quebra, refSim: refSimDe(f), largura: largura };
     }
 
     // ── Ficheiros (fase 2) ──
@@ -989,10 +1056,32 @@
     function hwdLayoutNavegador(c) { return hwdLayoutFolha(c, HWD_FOLHA, hwdMedirCanvas); }
 
     // ── Folha A4 (preto sobre branco, letras grandes, cabe numa folha) ──
+    // Floco de neve em SVG vetorial (nítido a imprimir). `cor` = 'azul' | 'preto'; sem outras cores. Em preto e branco o azul sai cinzento escuro.
+    // print-color-adjust: exact garante que o azul sai MESMO na impressão (o navegador não o troca por cinzento por poupar tinta).
+    function HdFloco(p) {
+      var cor = p.cor === 'azul' ? HWD_AZUL : '#000000';
+      return h('svg', { viewBox: '-50 -50 100 100', width: p.tam, height: p.tam, role: 'img', 'aria-label': 'Floco de neve', 'data-floco': p.cor === 'azul' ? 'azul' : 'preto', style: Object.assign({ WebkitPrintColorAdjust: 'exact', printColorAdjust: 'exact' }, p.estilo) },
+        h('path', { d: HWD_FLOCO_D, fill: 'none', stroke: cor, strokeWidth: 7, strokeLinecap: 'round', strokeLinejoin: 'round' }));
+    }
     function HdFolha(p) {
       var c = p.c || {}, L = hwdLayoutNavegador(c);
       var bloco = function (txt, fs, peso, k, extra) {
         if (!String(txt || '').trim()) return null;
+        var P = hwdParseFlocos(txt);
+        if (P.tem) {
+          // com marcadores: linhas só de flocos = fila grande centrada; flocos no meio do texto = do tamanho da letra
+          var nos = P.itens.map(function (it, i) {
+            if (it.k === 'solo') {
+              var t = hwdTamFlocoSolo(it.cores.length, L.refSim, L.largura);
+              return h('div', { key: i, 'data-floco-solo': it.cores.length, style: { display: 'flex', justifyContent: 'center', alignItems: 'center', gap: Math.round(t * HWD_FLOCO_GAP), width: '100%', lineHeight: 0, height: t } },
+                it.cores.map(function (cor, j) { return h(HdFloco, { key: j, cor: cor, tam: t, estilo: { display: 'block', flexShrink: 0 } }); }));
+            }
+            return h('div', { key: i, style: { whiteSpace: 'pre-wrap' } }, it.partes.map(function (x, j) {
+              return x.f ? h(HdFloco, { key: j, cor: x.f, tam: fs, estilo: { display: 'inline-block', width: '1em', height: '1em', verticalAlign: '-0.14em' } }) : x.s;
+            }));
+          });
+          return h('div', { 'data-bloco': k, style: Object.assign({ fontSize: fs, fontWeight: peso, lineHeight: 1.25, width: '100%', wordBreak: 'normal', overflowWrap: L.quebra[k] ? 'anywhere' : 'normal', hyphens: 'manual', marginTop: 0 }, extra || {}) }, nos);
+        }
         // palavras inteiras: só parte uma palavra (overflow-wrap) se nem no tamanho mínimo ela couber
         return h('div', { 'data-bloco': k, style: Object.assign({ fontSize: fs, fontWeight: peso, lineHeight: 1.25, width: '100%', wordBreak: 'normal', overflowWrap: L.quebra[k] ? 'anywhere' : 'normal', hyphens: 'manual', whiteSpace: 'pre-wrap', marginTop: 0 }, extra || {}) }, txt);
       };
@@ -1057,6 +1146,7 @@
             h(HdCampo, { label: 'Texto antes', value: f.texto_antes, onChange: function (v) { upd('texto_antes', v); }, area: true, rows: 2 }),
             h(HdCampo, { label: 'Linha de datas', value: f.linha_datas, onChange: function (v) { upd('linha_datas', v); }, placeholder: 'ex.: vom {VON} bis {BIS}', dica: 'Escreve {VON} e {BIS} onde devem entrar as datas; são trocadas quando imprimes.' }),
             h(HdCampo, { label: 'Texto depois', value: f.texto_depois, onChange: function (v) { upd('texto_depois', v); }, area: true, rows: 4, dica: 'Podes escrever o contacto para casos urgentes aqui.' }),
+            h('div', { 'data-dica-floco': '1', style: { fontSize: 13, color: HD.muted, marginTop: -6, marginBottom: 14 } }, 'Podes escrever {FLOCO} (preto) ou {FLOCO:azul} para pôr um floco de neve'),
             tentou && !val.ok ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + val.erro) : null,
             val.avisos.map(function (a, i) { return h('div', { key: i, style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ ' + a); }),
             !lay.cabe ? h('div', { style: { background: HD.warnBg, color: HD.warnText, border: '2px solid ' + HD.warn, borderRadius: 10, padding: 10, fontWeight: 700, marginBottom: 10 } }, '⚠️ O texto é muito comprido: pode não caber numa folha A4.') : null,
