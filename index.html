@@ -4,7 +4,7 @@
   NÃO EDITAR ESTE FICHEIRO DIRETAMENTE — as alterações seriam perdidas
   no próximo build. Edita os ficheiros em src/, depois corre:
     node build.js
-  Gerado em: 2026-12-11T16:20:46.210Z
+  Gerado em: 2026-12-18T08:17:40.484Z
 -->
 <html lang="pt">
 <head>
@@ -52,7 +52,7 @@
       text-align:center;padding:24px;font-family:system-ui,sans-serif;
     }
   </style>
-  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-525";</script>
+  <script>window.CARVALHO_FRIENDLY_VERSION = "Carvalho-527";</script>
 </head>
 <body>
   <div id="__cs_rotate_guard">
@@ -59062,6 +59062,15 @@ function TabelasApp(props) {
     function hwdLinhaFicheiroArquivado(r) {
       return [r.nome_original, r.tamanho != null ? hwdTamanhoTxt(r.tamanho) : '', r.criado_em ? (hwdOrigem(r) === 'digitalizado' ? 'digitalizado a ' : 'carregado a ') + hwdFmtTs(r.criado_em) : ''].filter(Boolean).join(' · ');
     }
+    // Que pré-visualização dar: 'pdf' | 'imagem' | 'docx' | 'doc' (Word antigo, sem suporte) | ''
+    function hwdTipoPreview(mime) {
+      var m = String(mime || '').toLowerCase();
+      if (m === 'application/pdf') return 'pdf';
+      if (/^image\/(jpeg|png)$/.test(m)) return 'imagem';
+      if (m === 'application/vnd.openxmlformats-officedocument.wordprocessingml.document') return 'docx';
+      if (m === 'application/msword') return 'doc';
+      return '';
+    }
     function hwdTituloDoNome(nome) {
       return String(nome || '').replace(/\.[A-Za-z0-9]{1,6}$/, '').replace(/[_-]+/g, ' ').trim().slice(0, HWD_MAX.titulo);
     }
@@ -59605,6 +59614,17 @@ function TabelasApp(props) {
       '.hwd-grid2{display:grid;gap:16px}' +
       '.hwd-grid2>*{min-width:0}' +
       '@media(min-width:900px){.hwd-grid2{grid-template-columns:1fr 1fr;align-items:start}}' +
+      '.hwd-fgrid{display:grid;gap:16px;grid-template-columns:minmax(0,1fr)}' +
+      '.hwd-pvbox{height:360px}' +
+      '.hwd-pvbox.hwd-g{height:70vh;min-height:360px}' +
+      '.hwd-pvvazio{display:none}' +
+      '@media(min-width:900px){' +
+      '.hwd-fgrid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-areas:"a b" "c b";grid-template-rows:auto 1fr;align-items:start}' +
+      '.hwd-fa{grid-area:a}.hwd-fc{grid-area:c}.hwd-fb{grid-area:b;position:sticky;top:8px}' +
+      '.hwd-pvbox{height:calc(100vh - 170px);min-height:420px}' +
+      '.hwd-pvbox.hwd-g{height:calc(100vh - 250px);min-height:420px}' +
+      '.hwd-pvvazio{display:flex}' +
+      '}' +
       '@media print{' +
       '@page{size:A4 portrait;margin:0}' +
       'html,body{margin:0 !important;padding:0 !important;background:#fff !important}' +
@@ -59972,7 +59992,7 @@ function TabelasApp(props) {
                 h(HdChip, null, hwdTipoRotulo(r.tipo))),
               r.nota ? h('div', { style: { fontSize: 15, color: HD.text, marginBottom: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, r.nota) : null,
               h('div', { style: { fontSize: 14, fontWeight: 700, color: HD.muted, marginBottom: 10, wordBreak: 'break-word' } }, hwdLinhaFicheiroArquivado(r)),
-              h(HdFichBotoes, { r: r, ac: ac, onEditar: function (x) { p.onEditar(x, recarregaTudo); } }));
+              h(HdFichBotoes, { r: r, ac: ac, onVer: p.onVerFicheiro, onEditar: function (x) { p.onEditar(x, recarregaTudo); } }));
           }
           return h('div', { key: r.id, 'data-arq': 'aviso', 'data-origem': 'impresso', 'data-id': r.id, style: { background: HD.surface, border: '2px solid ' + HD.border, borderRadius: 14, padding: 12, marginBottom: 10 } },
             h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 } },
@@ -60058,6 +60078,14 @@ function TabelasApp(props) {
           setApagar(null); notify('ok', 'Ficheiro apagado.'); recarrega();
         });
       };
+      var descarregar = function (r) {
+        setAbrindo(r.id);
+        hwdAssinar(r.storage_path, r.nome_original || r.titulo).then(function (x) {
+          setAbrindo(null);
+          if (x.erro) { hwdFalha(notify, x, false); return; }
+          window.location.href = x.url; notify('ok', 'A descarregar «' + (r.nome_original || r.titulo) + '»…');
+        });
+      };
       var modais = [
         apagar ? h(HdModal, { key: 'apagar', titulo: 'Apagar este ficheiro?', texto: '«' + apagar.titulo + '» é apagado do armazenamento e da lista. Não se recupera.' },
           h(HdBtn, { label: ocupado ? 'A apagar…' : '🗑️ Apagar', kind: 'danger', full: true, disabled: ocupado, onClick: confirmaApagar }),
@@ -60066,14 +60094,163 @@ function TabelasApp(props) {
           h('a', { href: link.url, target: '_blank', rel: 'noopener noreferrer', onClick: function () { setLink(null); }, style: { display: 'block', textAlign: 'center', background: '#fff', color: '#000', borderRadius: 12, padding: '14px 18px', fontSize: 18, fontWeight: 900, textDecoration: 'none', minHeight: 48 } }, '📂 Abrir ficheiro'),
           h(HdBtn, { label: 'Fechar', full: true, onClick: function () { setLink(null); } })) : null
       ];
-      return { abrir: abrir, abrindo: abrindo, pedirApagar: setApagar, modais: modais };
+      return { abrir: abrir, descarregar: descarregar, abrindo: abrindo, pedirApagar: setApagar, modais: modais };
     }
     function HdFichBotoes(p) {
-      var r = p.r, doc = hwdModoAbrir(r.mime) === 'descarregar';
+      var r = p.r;
       return h('div', { style: { display: 'flex', gap: 8, flexWrap: 'wrap' } },
-        h(HdBtn, { label: p.ac.abrindo === r.id ? 'A abrir…' : (doc ? '⬇️ Descarregar' : '📂 Abrir'), kind: 'primary', small: true, disabled: p.ac.abrindo === r.id, onClick: function () { p.ac.abrir(r); } }),
+        h(HdBtn, { label: '👁️ Ver', kind: 'primary', small: true, onClick: function () { p.onVer(r); } }),
         h(HdBtn, { label: '✏️ Editar', small: true, onClick: function () { p.onEditar(r); } }),
         h(HdBtn, { label: '🗑️ Apagar', kind: 'danger', small: true, onClick: function () { p.ac.pedirApagar(r); } }));
+    }
+
+    // ── Pré-visualização de ficheiros (PDF, foto, Word) ──
+    // A biblioteca de Word só é descarregada quando é preciso (versões fixas, com verificação de integridade). Só lê o ficheiro neste
+    // navegador: não envia nada para fora. Se não carregar, mostra «sem pré-visualização» e tudo o resto continua a funcionar.
+    var HWD_LIB_JSZIP = { url: 'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js', integrity: 'sha384-+mbV2IY1Zk/X1p/nWllGySJSUN8uMs+gUAN10Or95UBH0fpj6GfKgPmgC5EXieXG', pronta: function () { return !!window.JSZip; } };
+    var HWD_LIB_DOCX = { url: 'https://cdn.jsdelivr.net/npm/docx-preview@0.3.7/dist/docx-preview.min.js', integrity: 'sha384-Fw+ZM2MtvxCe867uRzZY5GtGP+gs0NLvrlJS768RZWuKhOHMN4Fln3i3gMt1NSyQ', pronta: function () { return !!(window.docx && typeof window.docx.renderAsync === 'function'); } };
+    var hwdDocxPromessa = null;
+    // A app define `exports` e `module` globais (shell), o que faz as bibliotecas UMD exportarem para aí em vez de window. Por isso o código
+    // descarrega-se com fetch (verificação de integridade) e corre dentro de uma função onde exports/module/define não existem.
+    function hwdCarregarScript(lib) {
+      if (lib.pronta()) return Promise.resolve();
+      var ctl = typeof AbortController === 'function' ? new AbortController() : null;
+      var tm = setTimeout(function () { if (ctl) ctl.abort(); }, 20000);
+      return fetch(lib.url, { integrity: lib.integrity, mode: 'cors', credentials: 'omit', signal: ctl ? ctl.signal : undefined }).then(function (r) {
+        if (!r.ok) throw new Error('HTTP ' + r.status + ' ao carregar ' + lib.url);
+        return r.text();
+      }).then(function (codigo) {
+        clearTimeout(tm);
+        var el = document.createElement('script');
+        el.text = '(function (exports, module, define) {\n' + codigo + '\n}).call(window);';
+        document.head.appendChild(el);
+        document.head.removeChild(el);
+        if (!lib.pronta()) throw new Error('A biblioteca carregou mas não ficou disponível: ' + lib.url);
+      }, function (e) { clearTimeout(tm); throw e; });
+    }
+    function hwdCarregarDocx() {
+      if (!hwdDocxPromessa) {
+        hwdDocxPromessa = hwdCarregarScript(HWD_LIB_JSZIP).then(function () { return hwdCarregarScript(HWD_LIB_DOCX); }).then(function () { return window.docx; }, function (e) { hwdDocxPromessa = null; throw e; });
+      }
+      return hwdDocxPromessa;
+    }
+    // Word → HTML dentro de `host` (só no navegador); devolve { w, h } do conteúdo no tamanho natural
+    function hwdRenderDocx(blob, host) {
+      return hwdCarregarDocx().then(function (docx) {
+        host.innerHTML = '';
+        return docx.renderAsync(blob, host, null, { className: 'docx', inWrapper: true, breakPages: true, ignoreLastRenderedPageBreak: true });
+      });
+    }
+    function HdPreview(p) {
+      // p.file (Blob/File local) ou p.url (endereço já assinado) + p.mime; p.alto = versão grande
+      var tipoP = hwdTipoPreview(p.mime);
+      var _u = React.useState(''), url = _u[0], setUrl = _u[1];
+      var _w = React.useState(tipoP === 'docx' ? 'prep' : ''), estW = _w[0], setEstW = _w[1];       // 'prep' | 'ok' | 'erro'
+      var _z = React.useState(false), grande = _z[0], setGrande = _z[1];
+      var hostRef = React.useRef(null), boxRef = React.useRef(null), sizerRef = React.useRef(null);
+      // URL temporário do ficheiro local (libertado ao trocar de ficheiro ou fechar)
+      React.useEffect(function () {
+        if (!p.file) { setUrl(p.url || ''); return undefined; }
+        if (typeof URL === 'undefined' || !URL.createObjectURL) { setUrl(''); return undefined; }
+        var u = '';
+        try { u = URL.createObjectURL(p.file); } catch (e) { console.error('[hwdocs] pré-visualização indisponível:', e); setUrl(''); return undefined; }
+        setUrl(u);
+        return function () { try { URL.revokeObjectURL(u); } catch (e) { console.error('[hwdocs] revogar URL:', e); } };
+      }, [p.file, p.url]);
+      var ajusta = function () {
+        var box = boxRef.current, sz = sizerRef.current, host = hostRef.current;
+        if (!box || !sz || !host) return;
+        box.style.transform = 'none';
+        var natW = box.offsetWidth, natH = box.offsetHeight, disp = host.clientWidth;
+        var f = natW > 0 && disp > 0 ? Math.min(1, disp / natW) : 1;
+        box.style.transform = f < 1 ? 'scale(' + f + ')' : 'none';
+        sz.style.height = Math.ceil(natH * f) + 'px';
+      };
+      // Word (.docx): lê o ficheiro no navegador e desenha-o (nunca bloqueia o Guardar: corre à parte)
+      React.useEffect(function () {
+        if (tipoP !== 'docx') return undefined;
+        var vivo = true;
+        setEstW('prep');
+        var origem = p.file ? Promise.resolve(p.file) : (p.url ? fetch(p.url).then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); }) : null);
+        if (!origem) return undefined;
+        origem.then(function (blob) {
+          if (!vivo) return null;
+          return hwdRenderDocx(blob, boxRef.current);
+        }).then(function () {
+          if (!vivo) return;
+          setEstW('ok');
+          setTimeout(ajusta, 0); setTimeout(ajusta, 300);
+        }, function (e) {
+          console.error('[hwdocs] pré-visualização do Word:', e);
+          if (vivo) setEstW('erro');
+        });
+        var onRs = function () { ajusta(); };
+        window.addEventListener('resize', onRs);
+        return function () { vivo = false; window.removeEventListener('resize', onRs); if (boxRef.current) boxRef.current.innerHTML = ''; };
+      }, [p.file, p.url, tipoP]);
+      var caixa = { background: '#111', border: '2px solid ' + HD.borderStrong, borderRadius: 10, overflow: 'hidden', width: '100%' };
+      var corpo;
+      if (tipoP === 'pdf') {
+        corpo = url ? h('div', null,
+          h('div', { className: 'hwd-pvbox' + (p.alto ? ' hwd-g' : ''), style: caixa }, h('iframe', { src: url, title: 'Pré-visualização do PDF', style: { width: '100%', height: '100%', border: 0, background: '#fff', display: 'block' } })),
+          h('a', { href: url, target: '_blank', rel: 'noopener noreferrer', style: { display: 'block', marginTop: 8, color: HD.text, fontWeight: 800, fontSize: 15, minHeight: 44, lineHeight: '44px' } }, '🔎 Ver o PDF em ecrã inteiro')) : null;
+      } else if (tipoP === 'imagem') {
+        corpo = url ? h('div', null,
+          h('div', { className: 'hwd-pvbox' + (p.alto ? ' hwd-g' : ''), style: Object.assign({}, caixa, { display: 'flex', alignItems: 'center', justifyContent: 'center' }) },
+            h('img', { src: url, alt: 'Pré-visualização da foto', 'data-img-inteira': '1', style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', display: 'block' } })),
+          h(HdBtn, { label: '🔍 Ver a imagem inteira em ecrã grande', full: true, onClick: function () { setGrande(true); } }),
+          grande ? h('div', { role: 'dialog', 'aria-label': 'Imagem inteira', style: { position: 'fixed', top: 0, left: 0, right: 0, bottom: 0, zIndex: 3000, background: '#000', display: 'flex', flexDirection: 'column' } },
+            h('div', { style: { padding: 8 } }, h(HdBtn, { label: '✕ Fechar', full: true, onClick: function () { setGrande(false); } })),
+            h('div', { style: { flex: 1, minHeight: 0, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 8 } },
+              h('img', { src: url, alt: 'Imagem inteira', style: { maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' } }))) : null) : null;
+      } else if (tipoP === 'docx') {
+        corpo = h('div', null,
+          estW === 'prep' ? h('div', { role: 'status', style: { color: HD.muted, fontWeight: 800, padding: '8px 0' } }, 'A preparar a pré-visualização…') : null,
+          estW === 'erro' ? h('div', { role: 'status', 'data-word-sem': '1', style: { background: HD.surface2, border: '2px solid ' + HD.borderStrong, borderRadius: 10, padding: 12, color: HD.text, fontWeight: 700 } }, '📝 Documento Word — sem pré-visualização. Confirma o nome e o tamanho; podes gravar na mesma.') : null,
+          h('div', { ref: hostRef, className: 'hwd-pvbox' + (p.alto ? ' hwd-g' : ''), style: Object.assign({}, caixa, { overflowY: 'auto', overflowX: 'hidden', display: estW === 'ok' ? 'block' : 'none' }) },
+            h('div', { ref: sizerRef, style: { width: '100%', overflow: 'hidden' } },
+              h('div', { ref: boxRef, 'data-docx-box': '1', style: { width: 'max-content', transformOrigin: '0 0' } }))),
+          estW === 'ok' ? h('div', { style: { fontSize: 13, color: HD.muted, marginTop: 6 } }, 'Pré-visualização aproximada: o Word pode ter pequenas diferenças.') : null);
+      } else if (tipoP === 'doc') {
+        corpo = h('div', { 'data-word-sem': '1', style: { background: HD.surface2, border: '2px solid ' + HD.borderStrong, borderRadius: 10, padding: 12, color: HD.text, fontWeight: 700 } }, '📝 Documento Word antigo (.doc) — sem pré-visualização. Confirma o nome e o tamanho; podes gravar na mesma.');
+      } else {
+        corpo = h('div', { style: { color: HD.muted } }, 'Sem pré-visualização para este tipo de ficheiro.');
+      }
+      return h('div', { className: 'hwd-pv', 'data-preview': p.mime || '?' },
+        h('div', { style: { fontSize: 14, fontWeight: 800, color: HD.muted, marginBottom: 6 } }, 'Pré-visualização'),
+        corpo);
+    }
+    // Pré-visualização de um ficheiro já guardado: pede o endereço assinado e mostra
+    function HdPreviewGuardado(p) {
+      var r = p.row;
+      var _s = React.useState(null), sig = _s[0], setSig = _s[1];
+      React.useEffect(function () {
+        var vivo = true; setSig(null);
+        hwdAssinar(r.storage_path, null).then(function (x) { if (vivo) setSig(x); });
+        return function () { vivo = false; };
+      }, [r.storage_path]);
+      if (!sig) return h('div', { style: { color: HD.muted, fontWeight: 800, padding: '8px 0' } }, 'A preparar a pré-visualização…');
+      if (sig.erro) { hwdLog('pré-visualização', sig.erro); return h('div', { role: 'status', style: { background: HD.surface2, border: '2px solid ' + HD.borderStrong, borderRadius: 10, padding: 12, fontWeight: 700 } }, 'Não consegui preparar a pré-visualização (' + hwdTextoErro(sig.op || 'abrir o ficheiro', sig.erro, false) + ').'); }
+      return h(HdPreview, { url: sig.url, mime: r.mime, alto: p.alto });
+    }
+    // Ver um ficheiro guardado (PDF, foto, Word) dentro da app
+    function HdVerFicheiro(p) {
+      var r = p.row;
+      var ac = useHwdFichAcoes(p.notify, function () { return Promise.resolve(); });
+      var tipoP = hwdTipoPreview(r.mime);
+      return h('div', null,
+        h(HdTopo, { titulo: r.titulo, onVoltar: p.onVoltar }),
+        h('div', { style: { marginBottom: 12 } },
+          h('div', { style: { display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap', marginBottom: 6 } }, h(HdChip, null, hwdTipoRotulo(r.tipo)),
+            h('div', { style: { fontSize: 14, color: HD.muted, wordBreak: 'break-word' } }, [r.nome_original, r.tamanho != null ? hwdTamanhoTxt(r.tamanho) : '', r.criado_em ? hwdFmtTs(r.criado_em) : ''].filter(Boolean).join(' · '))),
+          r.nota ? h('div', { style: { fontSize: 15, marginBottom: 8, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, r.nota) : null,
+          h('div', { style: { display: 'grid', gap: 10, gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))' } },
+            tipoP === 'pdf' || tipoP === 'imagem' ? h(HdBtn, { label: ac.abrindo === r.id ? 'A abrir…' : '📂 Abrir noutro separador', small: true, disabled: ac.abrindo === r.id, onClick: function () { ac.abrir(r); } }) : null,
+            h(HdBtn, { label: '⬇️ Descarregar', small: true, disabled: ac.abrindo === r.id, onClick: function () { ac.descarregar(r); } }),
+            h(HdBtn, { label: '✏️ Editar', small: true, onClick: function () { p.onEditar(r); } }),
+            h(HdBtn, { label: '← Voltar', small: true, onClick: p.onVoltar }))),
+        h(HdPreviewGuardado, { row: r, alto: true }),
+        ac.modais);
     }
 
     // ── FICHEIROS ──
@@ -60082,15 +60259,6 @@ function TabelasApp(props) {
       var _f = React.useState(function () { return { titulo: ini.titulo || (p.ficheiroInicial ? hwdTituloDoNome(p.ficheiroInicial.name) : ''), tipo: hwdTipoValido(ini.tipo) ? ini.tipo : 'outro', nota: ini.nota || '' }; });
       var f = _f[0], setF = _f[1];
       var _x = React.useState(p.ficheiroInicial || null), file = _x[0], setFile = _x[1];
-      var _pv = React.useState(''), prev = _pv[0], setPrev = _pv[1];
-      // pré-visualização com URL temporário, sempre libertado ao trocar de ficheiro ou fechar
-      React.useEffect(function () {
-        if (!file || typeof URL === 'undefined' || !URL.createObjectURL) { setPrev(''); return undefined; }
-        var u = '';
-        try { u = URL.createObjectURL(file); } catch (e) { console.warn('[hwdocs] pré-visualização indisponível:', e); setPrev(''); return undefined; }
-        setPrev(u);
-        return function () { try { URL.revokeObjectURL(u); } catch (e) { console.warn('[hwdocs] revogar URL:', e); } };
-      }, [file]);
       var _e = React.useState(''), erroFich = _e[0], setErroFich = _e[1];
       var _t = React.useState(false), tentou = _t[0], setTentou = _t[1];
       var _d = React.useState(false), dlg = _d[0], setDlg = _d[1];
@@ -60117,7 +60285,8 @@ function TabelasApp(props) {
       };
       return h('div', null,
         h(HdTopo, { titulo: p.editando ? 'Editar ficheiro' : 'Novo ficheiro', onVoltar: voltar }),
-        h('div', { style: { maxWidth: 640 } },
+        h('div', { className: 'hwd-fgrid' },
+          h('div', { className: 'hwd-fa' },
           p.seq ? h('div', { 'data-seq': '1', style: { display: 'flex', gap: 10, alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', background: HD.surface2, border: '2px solid ' + HD.borderStrong, borderRadius: 12, padding: 10, marginBottom: 14 } },
             h('div', { style: { fontSize: 18, fontWeight: 900 } }, p.seq.n + ' de ' + p.seq.total),
             h(HdBtn, { label: 'Saltar este', small: true, disabled: p.guardando, onClick: p.onSaltar })) : null,
@@ -60126,12 +60295,6 @@ function TabelasApp(props) {
             p.editando ? h('div', { style: { fontSize: 15, fontWeight: 700, marginBottom: 8, wordBreak: 'break-word' } }, (ini.nome_original || 'ficheiro') + (ini.tamanho != null ? ' · ' + hwdTamanhoTxt(ini.tamanho) : '')) : null,
             file ? h('div', { style: { background: HD.okBg, color: HD.okText, border: '2px solid ' + HD.ok, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 8, wordBreak: 'break-word' } },
               (p.editando ? 'Novo ficheiro: ' : 'Escolhido: ') + file.name + ' · ' + hwdTamanhoTxt(file.size) + (hwdDeveComprimir(file) ? ' (a foto vai ser reduzida)' : '')) : null,
-            file ? h('div', { 'data-preview': hwdMimeFicheiro(file) || '?', style: { marginBottom: 10 } },
-              prev && /^image\//.test(hwdMimeFicheiro(file)) ? h('img', { src: prev, alt: 'Pré-visualização de ' + file.name, style: { display: 'block', maxWidth: '100%', maxHeight: 360, margin: '0 auto', borderRadius: 10, border: '2px solid ' + HD.borderStrong, background: '#fff' } }) : null,
-              prev && hwdMimeFicheiro(file) === 'application/pdf' ? h('div', null,
-                h('iframe', { src: prev, title: 'Pré-visualização de ' + file.name, style: { width: '100%', height: 360, borderRadius: 10, border: '2px solid ' + HD.borderStrong, background: '#fff' } }),
-                h('a', { href: prev, target: '_blank', rel: 'noopener noreferrer', style: { display: 'block', marginTop: 8, color: HD.text, fontWeight: 800, fontSize: 15, minHeight: 44, lineHeight: '44px' } }, '🔎 Ver o PDF em ecrã inteiro')) : null,
-              /^application\/(msword|vnd\.openxml)/.test(hwdMimeFicheiro(file)) ? h('div', { style: { fontSize: 14, color: HD.muted } }, '📝 Documento Word — sem pré-visualização. Confirma o nome e o tamanho acima.') : null) : null,
             h('div', { style: { display: 'grid', gap: 10 } },
               h(HdBtn, { label: file ? '📄 Escolher outro ficheiro' : (p.editando ? '📄 Trocar o ficheiro' : '📄 Escolher ficheiro (PDF, Word, foto)'), full: true, disabled: p.guardando, onClick: function () { if (refGal.current) refGal.current.click(); } }),
               h(HdBtn, { label: '📷 Tirar foto', full: true, disabled: p.guardando, onClick: function () { if (refCam.current) refCam.current.click(); } })),
@@ -60139,6 +60302,12 @@ function TabelasApp(props) {
             h('input', { ref: refCam, type: 'file', accept: 'image/*', capture: 'environment', autoComplete: 'off', onChange: escolheu, style: { display: 'none' }, 'aria-label': 'Tirar foto' }),
             h('div', { style: { fontSize: 13, color: HD.muted, marginTop: 6 } }, 'PDF, Word (.doc/.docx) ou foto (JPG/PNG), até 10 MB.'),
             erroFich ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginTop: 8 } }, '⚠️ ' + erroFich) : null),
+          ),
+          h('div', { className: 'hwd-fb' },
+            file ? h(HdPreview, { file: file, mime: hwdMimeFicheiro(file) })
+              : (p.editando && ini.storage_path ? h(HdPreviewGuardado, { row: ini })
+                : h('div', { className: 'hwd-pvvazio', style: { border: '2px dashed ' + HD.borderStrong, borderRadius: 14, padding: 20, minHeight: 240, alignItems: 'center', justifyContent: 'center', textAlign: 'center', color: HD.muted, fontWeight: 700, fontSize: 16 } }, 'Escolhe um ficheiro para ver aqui como fica.'))),
+          h('div', { className: 'hwd-fc' },
           h(HdCampo, { label: 'Título', value: f.titulo, onChange: function (v) { upd('titulo', v); }, placeholder: 'ex.: Contrato de limpeza', erro: tentou && !String(f.titulo).trim() }),
           h('div', { style: { marginBottom: 14 } },
             h('div', { style: { fontSize: 14, fontWeight: 800, color: HD.muted, marginBottom: 6 } }, 'Tipo'),
@@ -60150,7 +60319,7 @@ function TabelasApp(props) {
           tentou && !vf.ok ? h('div', { role: 'alert', style: { background: HD.badBg, color: HD.badText, border: '2px solid ' + HD.bad, borderRadius: 10, padding: 10, fontWeight: 800, marginBottom: 12 } }, '⚠️ ' + vf.erro) : null,
           h('div', { style: { display: 'grid', gap: 10 } },
             h(HdBtn, { label: p.guardando ? 'A enviar…' : '✓ Guardar', kind: 'primary', full: true, disabled: p.guardando, onClick: guardar }),
-            h(HdBtn, { label: 'Cancelar', full: true, disabled: p.guardando, onClick: voltar }))),
+            h(HdBtn, { label: 'Cancelar', full: true, disabled: p.guardando, onClick: voltar })))),
         dlg ? h(HdModal, { titulo: 'Tens alterações por guardar', texto: 'Se saíres agora, o que escolheste ou escreveste perde-se.' },
           h(HdBtn, { label: '✓ Guardar', kind: 'primary', full: true, onClick: function () { setDlg(false); guardar(); } }),
           h(HdBtn, { label: 'Descartar', kind: 'danger', full: true, onClick: function () { setDlg(false); p.onVoltar(); } }),
@@ -60190,7 +60359,7 @@ function TabelasApp(props) {
               h(HdChip, null, hwdTipoRotulo(r.tipo))),
             r.nota ? h('div', { style: { fontSize: 15, color: HD.text, marginBottom: 6, whiteSpace: 'pre-wrap', wordBreak: 'break-word' } }, r.nota) : null,
             h('div', { style: { fontSize: 13, color: HD.muted, marginBottom: 10, wordBreak: 'break-word' } }, [r.nome_original, r.tamanho != null ? hwdTamanhoTxt(r.tamanho) : '', r.criado_em ? hwdFmtTs(r.criado_em) : ''].filter(Boolean).join(' · ')),
-            h(HdFichBotoes, { r: r, ac: ac, onEditar: function (x) { p.onEditar(x, L.recarrega); } }));
+            h(HdFichBotoes, { r: r, ac: ac, onVer: p.onVer, onEditar: function (x) { p.onEditar(x, L.recarrega); } }));
         }),
         ac.modais);
     }
@@ -60469,6 +60638,7 @@ function TabelasApp(props) {
         ficheiroInicial: view.fila ? view.fila.files[view.fila.i] : null,
         seq: view.fila && view.fila.files.length > 1 ? { n: view.fila.i + 1, total: view.fila.files.length } : null,
         onSaltar: function () { seguinte(view.recarrega); } });
+      else if (view.nome === 'verficheiro') corpo = h(HdVerFicheiro, { key: 'v' + view.row.id, row: view.row, notify: notify, onVoltar: voltarLista, onEditar: function (r) { setView({ nome: 'ficheiro', row: r, recarrega: null }); } });
       else if (view.nome === 'editor') corpo = h(HdEditor, { key: (view.modelo && view.modelo.id) || 'novo', inicial: view.modelo || view.exemplo || {}, editando: !!view.modelo, guardando: guardando, onGuardar: guardarModelo, onVoltar: voltarLista });
       else if (view.nome === 'usar') corpo = h(HdUsar, { key: view.modelo.id, modelo: view.modelo, notify: notify, onVoltar: voltarLista, onImpresso: function () { /* o Arquivo recarrega ao abrir */ } });
       else if (view.nome === 'ver') corpo = h(HdVerArquivo, { key: view.row.id, row: view.row, auto: view.auto, onVoltar: voltarLista });
@@ -60481,8 +60651,8 @@ function TabelasApp(props) {
             return h('button', { key: t.id, type: 'button', role: 'tab', 'aria-selected': on, onClick: function () { setTab(t.id); }, style: { minHeight: 52, padding: '8px 6px', borderRadius: 12, fontSize: 15, fontWeight: 900, cursor: 'pointer', background: on ? '#fff' : HD.surface2, color: on ? '#000' : HD.text, border: '2px solid ' + (on ? '#fff' : HD.borderStrong) } }, t.l);
           })),
           tab === 'modelos' ? h(HdModelos, { notify: notify, abertos: modelosAbertos, setAbertos: setModelosAbertos, onUsar: function (m) { setView({ nome: 'usar', modelo: m }); }, onEditar: function (m, ex, recarrega) { setView({ nome: 'editor', modelo: m, exemplo: ex, recarrega: recarrega }); } }) : null,
-          tab === 'arquivo' ? h(HdArquivo, { notify: notify, onSoltar: function (fs, d, rec) { soltar(fs, d, rec); }, onDigitalizar: function (recarrega) { setView({ nome: 'scanner', recarrega: recarrega, destino: 'digitalizado' }); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); }, onVer: function (r, auto) { setView({ nome: 'ver', row: r, auto: auto }); } }) : null,
-          tab === 'ficheiros' ? h(HdFicheiros, { notify: notify, onSoltar: function (fs, d, rec) { soltar(fs, d, rec); }, onDigitalizar: function (recarrega) { setView({ nome: 'scanner', recarrega: recarrega }); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); } }) : null);
+          tab === 'arquivo' ? h(HdArquivo, { notify: notify, onSoltar: function (fs, d, rec) { soltar(fs, d, rec); }, onVerFicheiro: function (r) { setView({ nome: 'verficheiro', row: r }); }, onDigitalizar: function (recarrega) { setView({ nome: 'scanner', recarrega: recarrega, destino: 'digitalizado' }); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); }, onVer: function (r, auto) { setView({ nome: 'ver', row: r, auto: auto }); } }) : null,
+          tab === 'ficheiros' ? h(HdFicheiros, { notify: notify, onVer: function (r) { setView({ nome: 'verficheiro', row: r }); }, onSoltar: function (fs, d, rec) { soltar(fs, d, rec); }, onDigitalizar: function (recarrega) { setView({ nome: 'scanner', recarrega: recarrega }); }, onEditar: function (r, recarrega) { setView({ nome: 'ficheiro', row: r, recarrega: recarrega }); } }) : null);
       }
       return h('div', { className: 'hwd-app' },
         h('style', null, HWD_CSS),
