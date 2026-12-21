@@ -986,7 +986,15 @@ function EscolarApp(_ref31) {
     _useState150 = _slicedToArray(_useState149, 2),
     showAddDisc = _useState150[0],
     setShowAddDisc = _useState150[1];
-  var _useState151 = (0, _react.useState)(null),
+  // Aba Notas: "mostrar disciplinas escondidas" é só estado em memória
+  // (não se grava). A flag permanente vive em escolar_disciplinas.oculta_notas.
+  var _useStateOcultasNotas = (0, _react.useState)(false),
+    _useStateOcultasNotas2 = _slicedToArray(_useStateOcultasNotas, 2),
+    mostrarOcultasNotas = _useStateOcultasNotas2[0],
+    setMostrarOcultasNotas = _useStateOcultasNotas2[1];
+  // ids de disciplinas com um update de oculta_notas em curso (ignora toques repetidos)
+  var ocultaNotasPendRef = (0, _react.useRef)({});
+  var _useState151= (0, _react.useState)(null),
     _useState152 = _slicedToArray(_useState151, 2),
     editDiscId = _useState152[0],
     setEditDiscId = _useState152[1]; // id da disciplina a editar
@@ -2485,6 +2493,49 @@ function EscolarApp(_ref31) {
     if (!window.confirm("Apagar o evento \"".concat(ev.nome, "\"?"))) return;
     deleteEvento(ev.id);
   };
+  // Esconder/mostrar uma disciplina na aba Notas (permanente). Update direto
+  // e específico a UMA coluna de UMA linha — NUNCA passa por setAluno,
+  // saveAlunoSnapshot nem gravarDisciplinas (o gravarDisciplinas não inclui
+  // oculta_notas nas linhas do upsert, por isso não a toca). Estado local
+  // atualizado já; se a gravação falhar, avisa e reverte.
+  var definirOcultaNotas = function definirOcultaNotas(discId, valor) {
+    var key = alunoKey;
+    if (ocultaNotasPendRef.current[discId]) return;
+    var aplicar = function aplicar(v) {
+      setAlunosData(function (p) {
+        var al = p[key];
+        if (!al) return p;
+        var novo = _objectSpread({}, p);
+        novo[key] = _objectSpread(_objectSpread({}, al), {}, {
+          disciplinas: (al.disciplinas || []).map(function (d) {
+            return d.id === discId ? _objectSpread(_objectSpread({}, d), {}, { ocultaNotas: v }) : d;
+          })
+        });
+        return novo;
+      });
+    };
+    var falhou = function falhou(err) {
+      delete ocultaNotasPendRef.current[discId];
+      console.error('[escolar] oculta_notas: gravação falhou, estado revertido:', err && err.message || err);
+      aplicar(!valor);
+      addEscolarToast('Não foi possível ' + (valor ? 'esconder' : 'mostrar') + ' a disciplina. Tenta outra vez.');
+    };
+    if (!window.supabaseClient) {
+      console.error('[escolar] oculta_notas: sem ligação à base de dados');
+      addEscolarToast('Sem ligação à base de dados. Tenta outra vez.');
+      return;
+    }
+    ocultaNotasPendRef.current[discId] = true;
+    aplicar(valor);
+    window.supabaseClient.from('escolar_disciplinas').update({ oculta_notas: valor }).eq('id', discId).eq('aluno', key).select('id').then(function (res) {
+      if (res && res.error) return falhou(res.error);
+      // 0 linhas alteradas (ex.: bloqueado por RLS) não dá erro — tratar como falha.
+      if (!res || !res.data || res.data.length === 0) return falhou(new Error('nenhuma linha alterada'));
+      delete ocultaNotasPendRef.current[discId];
+    }, function (e) {
+      falhou(e);
+    });
+  };
   var loadEscolarData = function loadEscolarData() {
     if (!window.supabaseClient) {
       // Pode acontecer se o CDN do supabase-js ainda nao carregou
@@ -2596,7 +2647,10 @@ function EscolarApp(_ref31) {
                 prof: r.prof || '',
                 tel: r.tel || '',
                 emoji: r.emoji || '',
-                cor: r.cor || ''
+                cor: r.cor || '',
+                // Só visual (aba Notas). Coluna ausente ou null = false.
+                // NÃO é gravada pelo gravarDisciplinas (ver definirOcultaNotas).
+                ocultaNotas: r.oculta_notas === true
               };
             });
           }
@@ -6787,15 +6841,21 @@ function EscolarApp(_ref31) {
         }
       }, d.m.toFixed(2)));
     }))));
-  }(), aluno.disciplinas.map(function (disc) {
+  }(), aluno.disciplinas.filter(function (d) {
+    return !d.ocultaNotas;
+  }).concat(mostrarOcultasNotas ? aluno.disciplinas.filter(function (d) {
+    return d.ocultaNotas;
+  }) : []).map(function (disc) {
     var ns = (aluno.notas[disc.id] || {})[semestre] || [];
     var med = media(disc.id, semestre);
     var isAddNota = showAddNota === "".concat(alunoKey, "-").concat(disc.id);
+    var escondida = !!disc.ocultaNotas;
     return /*#__PURE__*/React.createElement(ECard, {
       key: disc.id,
       style: {
         marginBottom: 9,
-        borderLeft: "4px solid ".concat(disc.cor)
+        borderLeft: "4px solid ".concat(disc.cor),
+        opacity: escondida ? 0.55 : 1
       }
     }, /*#__PURE__*/React.createElement("div", {
       style: {
@@ -6842,7 +6902,49 @@ function EscolarApp(_ref31) {
         fontSize: 11,
         color: E.muted
       }
-    }, "\u2014"))), ns.length > 0 && /*#__PURE__*/React.createElement("div", {
+    }, "\u2014")), /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      title: escondida ? 'Mostrar de novo nas Notas' : 'Esconder das Notas',
+      "aria-label": escondida ? 'Mostrar de novo nas Notas' : 'Esconder das Notas',
+      onClick: function onClick() {
+        return definirOcultaNotas(disc.id, !escondida);
+      },
+      style: {
+        background: 'none',
+        border: "1px solid ".concat(E.border),
+        borderRadius: 8,
+        padding: escondida ? '4px 8px' : '4px 6px',
+        color: E.muted,
+        fontSize: 10,
+        fontWeight: 700,
+        cursor: 'pointer',
+        display: 'flex',
+        alignItems: 'center',
+        gap: 4,
+        flexShrink: 0
+      }
+    }, /*#__PURE__*/React.createElement("svg", {
+      width: 14,
+      height: 14,
+      viewBox: "0 0 24 24",
+      fill: "none",
+      stroke: "currentColor",
+      strokeWidth: 2,
+      strokeLinecap: "round",
+      strokeLinejoin: "round",
+      "aria-hidden": "true"
+    }, /*#__PURE__*/React.createElement("path", {
+      d: "M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"
+    }), /*#__PURE__*/React.createElement("circle", {
+      cx: 12,
+      cy: 12,
+      r: 3
+    }), !escondida && /*#__PURE__*/React.createElement("line", {
+      x1: 3,
+      y1: 21,
+      x2: 21,
+      y2: 3
+    })), escondida ? 'Mostrar de novo' : null)), ns.length > 0 && /*#__PURE__*/React.createElement("div", {
       style: {
         display: 'flex',
         gap: 6,
@@ -7030,7 +7132,32 @@ function EscolarApp(_ref31) {
         cursor: 'pointer'
       }
     }, "\uFF0B Nota")));
-  })), !editorAlunoAberto && tab === 'graficos' && /*#__PURE__*/React.createElement("div", {
+  }), function () {
+    var nOcultas = aluno.disciplinas.filter(function (d) {
+      return d.ocultaNotas;
+    }).length;
+    if (nOcultas === 0) return null;
+    return /*#__PURE__*/React.createElement("button", {
+      type: "button",
+      onClick: function onClick() {
+        return setMostrarOcultasNotas(function (v) {
+          return !v;
+        });
+      },
+      style: {
+        display: 'block',
+        width: '100%',
+        background: 'none',
+        border: 'none',
+        padding: '8px 4px',
+        marginBottom: 6,
+        color: E.muted,
+        fontSize: 11,
+        textAlign: 'center',
+        cursor: 'pointer'
+      }
+    }, nOcultas + (nOcultas === 1 ? ' escondida' : ' escondidas') + ' \xB7 ' + (mostrarOcultasNotas ? 'Esconder' : 'Mostrar'));
+  }()), !editorAlunoAberto && tab === 'graficos' && /*#__PURE__*/React.createElement("div", {
     style: {
       padding: '0 14px'
     }
