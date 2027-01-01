@@ -24,7 +24,9 @@ self.addEventListener('message', e => {
 self.addEventListener('activate', e => {
   e.waitUntil(
     caches.keys().then(keys =>
-      Promise.all(keys.filter(k => k !== CACHE).map(k => caches.delete(k)))
+      // Só as caches antigas da própria suite ("carvalho-v…"). Outras apps no
+      // mesmo domínio (ex.: Stop Carvalho, "stopc-…") têm as suas caches; não tocar.
+      Promise.all(keys.filter(k => k.startsWith('carvalho-v') && k !== CACHE).map(k => caches.delete(k)))
     ).then(() => self.clients.claim())
   );
 });
